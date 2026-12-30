@@ -1,0 +1,117 @@
+import { LAPS } from './sim/race.js';
+import { fmt } from './storage.js';
+
+const $ = (id) => document.getElementById(id);
+const set = (el, v) => el.textContent !== v && (el.textContent = v);
+
+export class Hud {
+  constructor(track) {
+    this.track = track;
+    const xs = track.pts.map((p) => p.x), zs = track.pts.map((p) => p.z);
+    const x0 = Math.min(...xs), x1 = Math.max(...xs), z0 = Math.min(...zs), z1 = Math.max(...zs);
+    const k = Math.min(280 / (x1 - x0), 220 / (z1 - z0));
+    this.map = $('map').getContext('2d');
+    this.xy = (x, z) => [160 + (x - (x0 + x1) / 2) * k, 130 + (z - (z0 + z1) / 2) * k];
+    this.path = new Path2D();
+    track.pts.forEach((p, i) => i % 4 || this.path[i ? 'lineTo' : 'moveTo'](...this.xy(p.x, p.z)));
+    this.path.closePath();
+  }
+
+  reset() {
+    $('feed').replaceChildren();
+    this.big('');
+    this.goUntil = 0;
+  }
+
+  update(race) {
+    const r = race.player, s = r.ski;
+    set($('place'), String(r.place));
+    set($('clock'), fmt(r.finish || Math.max(0, race.clock)));
+    set($('lap'), `Vuelta ${r.lap} de ${LAPS}`);
+    set($('kmh'), String(Math.round(s.speed * 3.6)));
+    $('turbo').style.width = `${(s.boost * 100).toFixed(1)}%`;
+    $('turboBox').className = `turbo${s.boosting ? ' on' : ''}${s.limp > 0 ? ' limp' : ''}`;
+    set($('turboText'), s.limp > 0 ? 'Motor limitado' : 'Turbo');
+    const B = this.track.buoys, b = B[r.gate % B.length];
+    const left = b.s + Math.floor(r.gate / B.length) * this.track.length - r.p;
+    set($('buoy'), r.finish || race.phase === 'countdown' ? '' : b.side > 0 ? `Boya roja, por la derecha: ${Math.max(0, Math.round(left))} m` : `Boya amarilla, por la izquierda: ${Math.max(0, Math.round(left))} m`);
+
+    const warn = r.wrong > 1 ? 'Vas al revés' : r.stuck > 1.5 ? 'Pulsa R para volver' : '';
+    if (warn !== this.warned) {
+      this.warned = warn;
+      this.big(warn, 'warn');
+    }
+    this.#drawMap(race);
+  }
+
+  #drawMap(race) {
+    const g = this.map;
+    g.clearRect(0, 0, 320, 260);
+    g.lineJoin = 'round';
+    for (const [w, c] of [[17, 'rgb(30 14 34 / .6)'], [6, '#fff4e4']]) {
+      g.lineWidth = w;
+      g.strokeStyle = c;
+      g.stroke(this.path);
+    }
+    const dot = (x, z, r, c) => {
+      const [a, b] = this.xy(x, z);
+      g.beginPath();
+      g.arc(a, b, r, 0, 7);
+      g.fillStyle = c;
+      g.fill();
+      g.lineWidth = 3;
+      g.strokeStyle = '#1b1522';
+      g.stroke();
+    };
+    for (const r of race.racers) if (!r.isPlayer) dot(r.ski.x, r.ski.z, 7, '#8fd0d6');
+    dot(race.player.ski.x, race.player.ski.z, 11, '#f2482f');
+  }
+
+  big(text, cls = '') {
+    const el = $('big');
+    el.className = '';
+    el.textContent = text;
+    void el.offsetWidth; // reinicia la animación
+    el.className = cls;
+  }
+
+  say(text, cls = '') {
+    const d = document.createElement('div');
+    d.textContent = text;
+    d.className = cls;
+    d.addEventListener('animationend', () => d.remove());
+    const f = $('feed');
+    f.append(d);
+    while (f.children.length > 3) f.firstChild.remove();
+  }
+
+  event(e, records) {
+    if (e.type === 'count') return this.big(String(e.n), 'pulse');
+    if (e.type === 'go') return this.big('¡Ya!', 'pulse');
+    if (!e.racer?.isPlayer) return;
+    switch (e.type) {
+      case 'gate': if (e.close) this.say('Boya al límite', 'good'); break;
+      case 'miss': this.say('Boya fallada: motor limitado', 'bad'); break;
+      case 'trick': this.say(e.name, 'good'); break;
+      case 'land': if (!e.good) this.say('Mala caída', 'bad'); else if (e.tricks || e.airT > 0.9) this.say(e.tricks ? 'Acrobacia clavada' : 'Buen aterrizaje', 'good'); break;
+      case 'crash': this.say('¡Piloto al agua!', 'bad'); break;
+      case 'wakejump': this.say('Estela saltada', 'good'); break;
+      case 'lap': this.say(`Vuelta: ${fmt(e.time)}`); break;
+    }
+  }
+
+  results(race, record, best) {
+    const rows = race.results(), me = race.player.place;
+    $('resTitle').textContent = me === 1 ? 'Has ganado' : `Has quedado ${me}.º`;
+    $('table').replaceChildren(...rows.map((r, i) => {
+      const li = document.createElement('li');
+      if (r.isPlayer) li.className = 'me';
+      const cells = [String(i + 1), r.name, fmt(r.time)].map((t) => Object.assign(document.createElement('span'), { textContent: t }));
+      if (r.missed) cells[1].append(Object.assign(document.createElement('small'), { textContent: ` ${r.missed} ${r.missed === 1 ? 'boya fallada' : 'boyas falladas'}` }));
+      if (r.estimated) cells[2].prepend('≈ ');
+      li.append(...cells);
+      return li;
+    }));
+    $('record').textContent = record ? 'Nuevo récord personal' : best ? `Tu récord: ${fmt(best)}` : '';
+  }
+}

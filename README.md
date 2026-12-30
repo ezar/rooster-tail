@@ -1,0 +1,33 @@
+# Marejada
+
+Carreras de motos de agua en el navegador: dos vueltas a Cala Brava contra cinco rivales.
+Three.js (WebGPU, con WebGL 2 como alternativa), física propia a 120 Hz y sonido sintetizado con Web Audio.
+
+```bash
+npm install
+npm run dev      # desarrollo
+npm test         # pruebas de simulación
+npm run build    # dist/index.html, un único archivo jugable
+```
+
+## Controles
+
+| Acción | Teclado | Mando |
+|---|---|---|
+| Gas / freno | W / S o flechas | RT / LT |
+| Girar (necesita gas) | A / D o flechas | Stick izquierdo |
+| Turbo | Espacio | A |
+| Peso atrás; al soltar, salto | Mayús | B o RB |
+| Acrobacia en el aire | Mayús + dirección | B o RB + stick |
+| Volver al recorrido | R | Y |
+| Pausa / sonido | Esc o P / M | Start |
+
+## Dónde tocar
+
+- `src/sim/ski.js`: manejo y las tres motos (`MODELS`).
+- `src/sim/waves.js`: oleaje. La física y el shader del agua leen los mismos valores.
+- `src/sim/track.js`: trazado (`POINTS`) y boyas (`BUOYS`).
+- `src/sim/race.js`: vueltas, rivales (`RIVALS`), premios y penalizaciones.
+- `src/gfx/`: agua, cielo, terreno, modelos y salpicaduras. `src/audio.js`: sonido.
+
+Parámetros de URL: `?webgl` fuerza WebGL 2, `?q=0..2` fija la calidad, `?auto` corre solo.

@@ -1,0 +1,220 @@
+import * as THREE from 'three/webgpu';
+import {
+  Fn, cameraPosition, equirectUV, float, mix, normalize, positionGeometry, positionWorld, reflect, screenUV,
+  smoothstep, texture, uniform, vec2, vec3, vec4,
+} from 'three/tsl';
+import { SHARP, SWELL_MIN, SWELL_Z0, SWELL_Z1, WAVES } from '../sim/waves.js';
+import { WAKE_CELL, WAKE_N } from '../sim/wake.js';
+import { rng } from '../sim/util.js';
+import { SUN } from './sky.js';
+
+const half = THREE.DataUtils.toHalfFloat;
+
+/** Rejilla densa cerca del jugador que se abre hasta el horizonte. */
+function warpedGrid() {
+  const R = 170, n = R * 2 + 1;
+  const pos = new Float32Array(n * n * 3);
+  const w = (i) => {
+    const a = Math.abs(i), f = Math.max(0, a - 56);
+    return Math.sign(i) * (a * 0.5 + f * f * 0.006 + f ** 4 * 1.55e-5);
+  };
+  for (let j = 0, k = 0; j < n; j++) for (let i = 0; i < n; i++, k += 3) {
+    pos[k] = w(i - R);
+    pos[k + 2] = w(j - R);
+  }
+  const idx = new Uint32Array((n - 1) * (n - 1) * 6);
+  for (let j = 0, k = 0; j < n - 1; j++) for (let i = 0; i < n - 1; i++) {
+    const a = j * n + i, b = a + 1, c = a + n, d = c + 1;
+    idx.set([a, c, b, b, c, d], k);
+    k += 6;
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  g.setIndex(new THREE.BufferAttribute(idx, 1));
+  return g;
+}
+
+/** Rizado fino: pendientes periódicas (RG) y un ruido de espuma (B). */
+function detailTexture(n = 256) {
+  const r = rng(5), sx = new Float32Array(n * n), sz = new Float32Array(n * n), nz = new Float32Array(n * n);
+  const add = (kx, kz, a, ph, foam) => {
+    for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+      const p = ((kx * i + kz * j) / n) * 2 * Math.PI + ph, c = Math.cos(p) * a, k = j * n + i;
+      if (foam) nz[k] += c;
+      else (sx[k] += c * kx), (sz[k] += c * kz);
+    }
+  };
+  for (let q = 0; q < 42; q++) {
+    const k = 2 + r() ** 1.6 * 22, a = r() * 6.283;
+    add(Math.round(Math.cos(a) * k), Math.round(Math.sin(a) * k), 0.32 / k ** 1.35, r() * 6.283, false);
+  }
+  for (let q = 0; q < 46; q++) {
+    const k = 2 + r() * 26, a = r() * 6.283;
+    add(Math.round(Math.cos(a) * k), Math.round(Math.sin(a) * k), 1 / k ** 0.55, r() * 6.283, true);
+  }
+  let m = 0;
+  for (const v of nz) m += v * v;
+  m = Math.sqrt(m / nz.length);
+  const data = new Uint16Array(n * n * 4);
+  for (let k = 0; k < n * n; k++) {
+    data[k * 4] = half(sx[k]);
+    data[k * 4 + 1] = half(sz[k]);
+    // Crestas finas (|ruido| pequeño) = filamentos de espuma.
+    data[k * 4 + 2] = half(Math.max(0, 1 - Math.abs(nz[k] / m) * 0.9));
+    data[k * 4 + 3] = 15360;
+  }
+  const t = new THREE.DataTexture(data, n, n, THREE.RGBAFormat, THREE.HalfFloatType);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.magFilter = THREE.LinearFilter;
+  t.minFilter = THREE.LinearMipmapLinearFilter;
+  t.generateMipmaps = true;
+  t.anisotropy = 8;
+  t.needsUpdate = true;
+  return t;
+}
+
+/** Profundidad del fondo (0 = playa, 1 = hondo) para aclarar el agua junto a la orilla. */
+function shoreTexture(track) {
+  const { nx, nz, x0, z0, c } = track.field;
+  const data = new Uint16Array(nx * nz);
+  for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) data[j * nx + i] = half(track.ground(x0 + i * c, z0 + j * c));
+  const t = new THREE.DataTexture(data, nx, nz, THREE.RedFormat, THREE.HalfFloatType);
+  t.unpackAlignment = 1;
+  t.magFilter = t.minFilter = THREE.LinearFilter;
+  t.needsUpdate = true;
+  return t;
+}
+
+export function createWater(track, skyTex, reflTex) {
+  const time = uniform(0), center = uniform(new THREE.Vector2()), wakeCenter = uniform(new THREE.Vector2()), useRefl = uniform(1);
+  const wakeData = new Uint16Array(WAKE_N * WAKE_N * 2);
+  const wakeTex = new THREE.DataTexture(wakeData, WAKE_N, WAKE_N, THREE.RGFormat, THREE.HalfFloatType);
+  wakeTex.wrapS = wakeTex.wrapT = THREE.RepeatWrapping;
+  wakeTex.magFilter = wakeTex.minFilter = THREE.LinearFilter;
+  wakeTex.needsUpdate = true;
+  const detail = detailTexture(), shore = shoreTexture(track);
+
+  const mask = (p) => {
+    const t = float(SWELL_Z0).sub(p.y).div(SWELL_Z0 - SWELL_Z1).clamp(0, 1);
+    return t.mul(t).mul(float(3).sub(t.mul(2))).mul(1 - SWELL_MIN).add(SWELL_MIN);
+  };
+  const phase = (v, p) => p.x.mul(v.k * v.dx).add(p.y.mul(v.k * v.dz)).sub(time.mul(v.om)).add(v.phase);
+  const waveH = (p) => {
+    const m = mask(p).toVar();
+    let h = float(0);
+    for (const v of WAVES) {
+      const s = phase(v, p).sin().toVar();
+      const e = s.add(s.mul(s).sub(0.5).mul(SHARP)).mul(v.amp);
+      h = h.add(v.swell ? e.mul(m) : e);
+    }
+    return h;
+  };
+  const wakeUV = (p) => p.div(WAKE_CELL).add(0.5).div(WAKE_N);
+  const wakeWeight = (p) => {
+    const d = p.sub(wakeCenter).abs();
+    return smoothstep(float((WAKE_N * WAKE_CELL) / 2 - 2), float((WAKE_N * WAKE_CELL) / 2 - 16), d.x.max(d.y));
+  };
+
+  const mat = new THREE.MeshBasicNodeMaterial({ fog: false });
+  mat.positionNode = Fn(() => {
+    const p = positionGeometry.xz.add(center).toVar();
+    const far = positionGeometry.xz.length();
+    const y = waveH(p).mul(smoothstep(1100, 350, far)).add(texture(wakeTex, wakeUV(p)).level(0).r.mul(wakeWeight(p)));
+    return vec3(p.x, y, p.y);
+  })();
+
+  mat.colorNode = Fn(() => {
+    const p = positionWorld.xz.toVar();
+    const toCam = cameraPosition.sub(positionWorld).toVar();
+    const dist = toCam.length().toVar();
+    const V = toCam.div(dist).toVar();
+
+    // Pendiente: olas analíticas + estela + rizado
+    const m = mask(p).toVar();
+    let g = vec2(0);
+    for (const v of WAVES) {
+      const ph = phase(v, p).toVar();
+      let d = ph.cos().mul(ph.sin().mul(2 * SHARP).add(1)).mul(v.amp * v.k);
+      d = v.swell ? d.mul(m) : d.mul(smoothstep(v.k > 0.5 ? 260 : 700, 30, dist));
+      g = g.add(vec2(v.dx, v.dz).mul(d));
+    }
+    const ww = wakeWeight(p).toVar();
+    const e = 1 / WAKE_N, u = wakeUV(p).toVar();
+    const wk = texture(wakeTex, u).level(0).toVar();
+    const tap = (x, y) => texture(wakeTex, u.add(vec2(x * e, y * e))).level(0).r;
+    const wg = vec2(tap(1, 0).sub(tap(-1, 0)), tap(0, 1).sub(tap(0, -1))).div(2 * WAKE_CELL).mul(ww);
+    const d1 = texture(detail, p.div(5.3).add(vec2(time.mul(0.05), time.mul(0.034))));
+    const d2 = texture(detail, p.yx.div(17).add(vec2(time.mul(-0.021), time.mul(0.026))));
+    const dg = d1.xy.mul(0.055).add(d2.yx.mul(0.05));
+    const slope = g.add(wg).add(dg).toVar();
+    const N = normalize(vec3(slope.x.negate(), 1, slope.y.negate())).toVar();
+
+    // Reflejo del cielo + reflejo plano de la escena
+    const R = reflect(V.negate(), N).toVar();
+    const Rk = normalize(vec3(R.x, R.y.abs().max(0.02), R.z)).toVar();
+    const lod = smoothstep(15, 500, dist).mul(2.6).add(0.6);
+    const sky = texture(skyTex, equirectUV(Rk)).level(lod).rgb.toVar();
+    const wob = N.xz.mul(vec2(0.1, 0.16)).mul(float(1).sub(smoothstep(150, 700, dist).mul(0.7)));
+    const pl = texture(reflTex, vec2(screenUV.x.oneMinus(), screenUV.y).add(wob)).level(0);
+    const refl = mix(sky, pl.rgb.div(pl.a.max(0.001)), pl.a.clamp(0, 1).mul(useRefl));
+    const nv = N.dot(V).max(0.0).toVar();
+    const fres = nv.oneMinus().pow(5).mul(0.96).add(0.03).mul(0.86);
+
+    // Color del agua
+    const { x0, z0, c, nx, nz } = track.field;
+    const ground = texture(shore, p.sub(vec2(x0, z0)).div(c).add(0.5).div(vec2(nx, nz))).level(0).r.toVar();
+    const shallow = smoothstep(-6.5, -0.2, ground).toVar();
+    const deep = mix(vec3(0.006, 0.052, 0.078), vec3(0.03, 0.27, 0.27), shallow);
+    const sunFlat = normalize(vec3(SUN.x, 0, SUN.z));
+    const back = V.negate().dot(sunFlat).max(0).pow(2);
+    const crest = positionWorld.y.mul(0.55).add(slope.length().mul(0.9)).clamp(0, 1.3);
+    const sss = vec3(0.03, 0.34, 0.27).mul(crest.mul(back.mul(0.8).add(0.2))).mul(0.75);
+    const body = deep.add(sss);
+
+    const col = mix(body, refl, fres).toVar();
+
+    // Destello del sol
+    const sh = R.dot(uniform(SUN)).max(0).toVar();
+    const glint = sh.pow(520).mul(9).add(sh.pow(70).mul(0.42));
+    col.addAssign(vec3(1, 0.58, 0.27).mul(glint));
+
+    // Espuma
+    const f1 = texture(detail, p.div(4.1).add(slope.mul(0.05))).b;
+    const f2 = texture(detail, p.div(9.7).add(vec2(time.mul(0.012), 0))).b;
+    const lace = f1.mul(0.62).add(f2.mul(0.5)).toVar();
+    const wakeFoam = wk.g.mul(ww).toVar();
+    const cap = smoothstep(0.62, 1.5, positionWorld.y.sub(wk.r).add(g.length().mul(0.8))).mul(0.5).mul(smoothstep(500, 120, dist));
+    const swash = ground.mul(1.5).add(time.mul(0.9).add(p.x.mul(0.05)).sin().mul(0.35)).toVar();
+    const beach = smoothstep(-1.1, 0.1, swash).mul(0.9);
+    const amount = wakeFoam.mul(1.25).add(cap).add(beach).clamp(0, 1.25).toVar();
+    const foam = smoothstep(amount.oneMinus(), amount.oneMinus().add(0.38), lace).mul(smoothstep(0.02, 0.2, amount)).toVar();
+    const lit = N.dot(uniform(SUN)).max(0).mul(vec3(1.25, 0.72, 0.42)).add(vec3(0.42, 0.42, 0.52));
+    col.assign(mix(col, lit.mul(0.92), foam.mul(0.9)));
+    // Agua aireada bajo la estela
+    col.addAssign(vec3(0.02, 0.13, 0.12).mul(wakeFoam.mul(foam.oneMinus())));
+
+    // Bruma hacia el horizonte
+    const hz = texture(skyTex, equirectUV(normalize(vec3(V.x.negate(), 0.03, V.z.negate())))).level(3).rgb;
+    const fog = float(1).sub(dist.mul(-0.00085).exp()).pow(1.6);
+    return vec4(mix(col, hz, fog), 1);
+  })();
+
+  const mesh = new THREE.Mesh(warpedGrid(), mat);
+  mesh.frustumCulled = false;
+
+  return {
+    mesh, useRefl,
+    update(t, x, z, wake) {
+      time.value = t;
+      center.value.set(Math.round(x * 2) / 2, Math.round(z * 2) / 2);
+      wakeCenter.value.set((wake.ci + WAKE_N / 2) * WAKE_CELL, (wake.cj + WAKE_N / 2) * WAKE_CELL);
+      const { h, foam } = wake;
+      for (let i = 0, k = 0; i < h.length; i++) {
+        const a = h[i], b = foam[i];
+        wakeData[k++] = a > 1e-4 || a < -1e-4 ? half(a) : 0;
+        wakeData[k++] = b > 1e-3 ? half(b) : 0;
+      }
+      wakeTex.needsUpdate = true;
+    },
+  };
+}

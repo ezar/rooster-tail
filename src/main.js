@@ -1,0 +1,200 @@
+import '@fontsource/barlow-condensed/latin-500.css';
+import '@fontsource/barlow-condensed/latin-600.css';
+import '@fontsource/barlow-condensed/latin-600-italic.css';
+import '@fontsource/barlow-condensed/latin-700.css';
+import '@fontsource/barlow-condensed/latin-700-italic.css';
+import './style.css';
+import { Audio } from './audio.js';
+import { createScene } from './gfx/scene.js';
+import { Hud } from './hud.js';
+import { Input } from './input.js';
+import { FixedLoop } from './loop.js';
+import { Race } from './sim/race.js';
+import { MODELS } from './sim/ski.js';
+import { Track } from './sim/track.js';
+import { fmt, Records } from './storage.js';
+
+const $ = (id) => document.getElementById(id);
+const params = new URLSearchParams(location.search);
+const IDLE = { throttle: 0, brake: 0, steer: 0, turbo: false, lean: false, pitchIn: 0 };
+
+// Si WebGPU se cae en este equipo, se recarga una vez en WebGL 2.
+const SAFE = 'marejada.webgl';
+const session = (fn) => {
+  try {
+    return fn(sessionStorage);
+  } catch {
+    return null;
+  }
+};
+
+async function boot() {
+  await Promise.all(['italic 700', '600', '500'].map((w) => document.fonts.load(`${w} 40px "Barlow Condensed"`))).catch(() => {});
+  await new Promise((r) => setTimeout(r, 30)); // deja pintar la pantalla de carga
+  const track = new Track(), records = new Records(), input = new Input(), audio = new Audio(), hud = new Hud(track), loop = new FixedLoop();
+  let gfx;
+  try {
+    gfx = await createScene($('view'), track, { forceWebGL: params.has('webgl') || session((s) => s.getItem(SAFE)) === '1' });
+    if (gfx.backend === 'WebGPU') {
+      gfx.renderer.onDeviceLost = () => {
+        if (session((s) => (s.setItem(SAFE, '1'), true))) location.reload();
+      };
+    }
+  } catch (e) {
+    console.error(e);
+    $('loadText').textContent = 'Este navegador no puede mostrar gráficos 3D (hace falta WebGPU o WebGL 2). Prueba con una versión reciente de Chrome, Edge, Firefox o Safari, con la aceleración por hardware activada.';
+    return;
+  }
+
+  let race, mode = 'menu', model = 'equilibrada', paused = false, resultsAt = 0;
+  const show = (id) => ['menu', 'hud', 'pause', 'results'].forEach((s) => ($(s).hidden = s !== id && !(s === 'hud' && id === 'pause')));
+
+  function menu() {
+    mode = 'menu';
+    paused = false;
+    race = new Race({ model, track });
+    gfx.setRace(race);
+    gfx.setMode('menu');
+    const t = records.best('race'), l = records.best('lap');
+    $('best').textContent = t ? `Tu mejor carrera: ${fmt(t)}. Mejor vuelta: ${fmt(l)}` : '';
+    show('menu');
+    $('start').focus({ preventScroll: true });
+  }
+  function start(autopilot = false) {
+    mode = 'race';
+    paused = false;
+    resultsAt = 0;
+    race = new Race({ model, track, seed: (Math.random() * 1e9) | 0, autopilot });
+    gfx.setRace(race);
+    gfx.setMode('race');
+    hud.reset();
+    input.clear();
+    audio.start();
+    show('hud');
+    document.activeElement?.blur();
+  }
+  function pause(on) {
+    if (mode !== 'race' || race.phase === 'finished' || paused === on) return;
+    paused = on;
+    input.clear();
+    show(on ? 'pause' : 'hud');
+    if (on) $('resume').focus();
+    else document.activeElement?.blur();
+  }
+
+  // --- selector de motos
+  const drawStats = () => {
+    $('stats').innerHTML = ['Velocidad', 'Agilidad', 'Acrobacia'].map((n, i) => `<dt>${n}</dt><dd aria-label="${MODELS[model].stats[i]} de 5">${[1, 2, 3, 4, 5].map((k) => `<i class="${k <= MODELS[model].stats[i] ? 'on' : ''}"></i>`).join('')}</dd>`).join('');
+  };
+  const ids = Object.keys(MODELS);
+  const pick = (id) => {
+    model = id;
+    for (const b of $('skis').children) b.setAttribute('aria-checked', b.dataset.id === id);
+    drawStats();
+    menu();
+  };
+  for (const m of Object.values(MODELS)) {
+    const b = document.createElement('button');
+    b.dataset.id = m.id;
+    b.setAttribute('role', 'radio');
+    b.innerHTML = `<b>${m.name}</b>${m.kind}`;
+    b.onclick = () => pick(m.id);
+    $('skis').append(b);
+  }
+  $('start').onclick = $('again').onclick = $('restart').onclick = () => start();
+  $('watch').onclick = () => start(true);
+  $('resume').onclick = () => pause(false);
+  $('quit').onclick = $('back').onclick = menu;
+  $('touch').hidden = !matchMedia('(pointer: coarse)').matches;
+
+  addEventListener('keydown', (e) => {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.code === 'KeyM' && !e.repeat) return void (hud.say(audio.toggle() ? 'Sonido apagado' : 'Sonido encendido'));
+    if (mode === 'menu') {
+      const d = { ArrowRight: 1, ArrowLeft: -1, KeyD: 1, KeyA: -1 }[e.code];
+      if (d) pick(ids[(ids.indexOf(model) + d + ids.length) % ids.length]);
+      return;
+    }
+    if ((e.code === 'Escape' || e.code === 'KeyP') && !e.repeat) return pause(!paused);
+    if (paused || !$('results').hidden) return;
+    if (e.code === 'KeyR' && !e.repeat && race.phase === 'race') race.rescue();
+    if (input.key(e.code, true)) e.preventDefault();
+  });
+  addEventListener('keyup', (e) => input.key(e.code, false));
+  addEventListener('blur', () => (input.clear(), pause(true)));
+  document.addEventListener('visibilitychange', () => document.hidden && pause(true));
+
+  // --- ajuste automático de calidad
+  const perf = { sum: 0, n: 0, warm: 0 };
+  let quality = params.has('q') ? +params.get('q') : 2;
+  gfx.setQuality(quality);
+  function watchPerf(dt) {
+    if (params.has('q') || dt > 0.25) return;
+    if ((perf.warm += dt) < 3) return;
+    perf.sum += dt;
+    if (++perf.n < 90) return;
+    if (perf.sum / perf.n > 1 / 42 && quality > 0) {
+      gfx.setQuality(--quality);
+      perf.warm = 1;
+    }
+    perf.sum = perf.n = 0;
+  }
+
+  function frame(dt) {
+    const pad = Input.pad(), hit = input.pressed(pad);
+    if (mode === 'menu') {
+      if (hit[14] || hit[15]) pick(ids[(ids.indexOf(model) + (hit[15] ? 1 : -1) + ids.length) % ids.length]);
+      if (hit[0]) start();
+    } else {
+      if (hit[9]) pause(!paused);
+      if (hit[3] && race.phase === 'race' && !paused) race.rescue();
+      if (hit[0] && !$('results').hidden) start();
+    }
+    const cmd = mode === 'race' ? input.read(pad) : IDLE;
+    let alpha = 1;
+    if (!paused) {
+      alpha = loop.advance(dt, () => {
+        if (mode === 'menu') race.clock = -9; // el menú es una parrilla que nunca arranca
+        race.step(cmd);
+      });
+    }
+    for (const e of race.events.splice(0)) {
+      if (mode === 'menu') continue;
+      gfx.onEvent(e);
+      hud.event(e);
+      audio.event(e);
+      if (e.type === 'finish' && e.racer.isPlayer) resultsAt = race.time + 2.2;
+    }
+    if (mode === 'race' && resultsAt && race.time > resultsAt) {
+      resultsAt = 0;
+      const p = race.player;
+      let record = false;
+      if (!race.autopilot) {
+        record = records.submit('race', p.finish);
+        records.submit('lap', Math.min(...p.laps));
+      }
+      hud.results(race, record, records.best('race'));
+      show('results');
+      $('again').focus();
+    }
+    gfx.frame(alpha, paused ? 0 : Math.min(dt, 0.1));
+    if (mode === 'race') hud.update(race);
+    audio.update(race, paused || mode === 'menu');
+  }
+
+  pick(model);
+  if (params.has('auto')) start(true);
+  let last = performance.now(), first = true;
+  gfx.renderer.setAnimationLoop((now) => {
+    const dt = Math.max(0, (now - last) / 1000);
+    last = now;
+    watchPerf(dt);
+    if (!globalThis.__manual) frame(dt);
+    if (first) {
+      first = false;
+      $('loading').classList.add('done');
+    }
+  });
+  globalThis.__game = { frame, start, get race() { return race; }, gfx, input, get mode() { return mode; }, get paused() { return paused; } };
+}
+boot();

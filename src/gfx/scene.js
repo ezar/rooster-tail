@@ -1,0 +1,284 @@
+import * as THREE from 'three/webgpu';
+import { equirectUV, fog, float, normalize, pass, positionView, positionWorld, cameraPosition, texture, vec3 } from 'three/tsl';
+import { bloom } from 'three/addons/tsl/display/BloomNode.js';
+import { clamp, lerp, wrapAngle } from '../sim/util.js';
+import { CRASH_TIME } from '../sim/ski.js';
+import { bakeSky, createSkyDome, SUN } from './sky.js';
+import { createWater } from './water.js';
+import { createWorld } from './terrain.js';
+import { SkiVisual } from './skiModel.js';
+import { Spray } from './spray.js';
+
+export const LIVERY = {
+  Nerea: ['#1f7a8c', '#f7e8d0', '#20343f'],
+  Biel: ['#f4efe6', '#2456c4', '#1c2440'],
+  Ximo: ['#8ac926', '#17161c', '#2a3318'],
+  Iria: ['#7b2d5e', '#ffb02e', '#2b1a2b'],
+  Unai: ['#23242c', '#e8e2d6', '#3a3b44'],
+  Tú: ['#f2482f', '#fff1dc', '#1d2230'],
+};
+const MIRROR_LAYER = 1; // objetos excluidos del reflejo plano (agua, cielo, partículas)
+
+export async function createScene(canvas, track, { forceWebGL = false } = {}) {
+  const renderer = new THREE.WebGPURenderer({ canvas, antialias: false, forceWebGL, powerPreference: 'high-performance' });
+  await renderer.init();
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 0.95;
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFShadowMap;
+
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(62, 1, 0.15, 6000);
+  camera.layers.enable(MIRROR_LAYER);
+  const skyTex = bakeSky();
+  scene.environment = skyTex;
+  scene.environmentIntensity = 0.75;
+  const viewDir = normalize(positionWorld.sub(cameraPosition));
+  const haze = texture(skyTex, equirectUV(normalize(vec3(viewDir.x, 0.03, viewDir.z)))).level(3).rgb;
+  const amount = float(1).sub(positionView.length().mul(-0.00085).exp()).pow(1.6);
+  scene.fogNode = fog(haze, amount);
+
+  const dome = createSkyDome(skyTex);
+  const mirrorRT = new THREE.RenderTarget(16, 16, { type: THREE.HalfFloatType, samples: 4 });
+  const water = createWater(track, skyTex, mirrorRT.texture);
+  const world = createWorld(track);
+  const spray = new Spray();
+  for (const o of [dome, water.mesh, spray.mesh]) {
+    o.layers.set(MIRROR_LAYER);
+    scene.add(o);
+  }
+  scene.add(world.group);
+
+  const sun = new THREE.DirectionalLight('#ffb27a', 4.2);
+  sun.castShadow = true;
+  sun.shadow.mapSize.set(2048, 2048);
+  Object.assign(sun.shadow.camera, { left: -45, right: 45, top: 45, bottom: -45, near: 1, far: 320 });
+  sun.shadow.bias = -0.0006;
+  sun.shadow.normalBias = 0.05;
+  scene.add(sun, sun.target);
+  // Relleno suave desde la bahía para que las motos no queden a contraluz total.
+  const fill = new THREE.DirectionalLight('#a9bdf0', 1.5);
+  fill.position.set(0.4, 0.7, 1);
+  scene.add(fill);
+
+  const pipeline = new THREE.RenderPipeline(renderer);
+  const scenePass = pass(scene, camera, { samples: 4 });
+  const color = scenePass.getTextureNode();
+  const glow = bloom(color, 0.32, 0.55, 1.15);
+  pipeline.outputNode = color.add(glow);
+
+  const mirrorCam = new THREE.PerspectiveCamera();
+  const clear = new THREE.Color(0, 0, 0);
+  function renderMirror() {
+    camera.updateMatrixWorld();
+    const p = camera.position, f = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion), u = new THREE.Vector3(0, 1, 0).applyQuaternion(camera.quaternion);
+    mirrorCam.position.set(p.x, -p.y, p.z);
+    mirrorCam.up.set(u.x, -u.y, u.z);
+    mirrorCam.lookAt(p.x + f.x, -p.y - f.y, p.z + f.z);
+    mirrorCam.fov = camera.fov;
+    mirrorCam.aspect = camera.aspect;
+    mirrorCam.near = camera.near;
+    mirrorCam.far = camera.far;
+    mirrorCam.projectionMatrix.copy(camera.projectionMatrix);
+    mirrorCam.projectionMatrixInverse.copy(camera.projectionMatrixInverse);
+    mirrorCam.coordinateSystem = camera.coordinateSystem;
+    const tm = renderer.toneMapping;
+    renderer.toneMapping = THREE.NoToneMapping;
+    renderer.setRenderTarget(mirrorRT);
+    renderer.setClearColor(clear, 0);
+    renderer.render(scene, mirrorCam);
+    renderer.setRenderTarget(null);
+    renderer.toneMapping = tm;
+  }
+
+  let race = null, visuals = [];
+  const cam = { pos: new THREE.Vector3(), look: new THREE.Vector3(), yaw: 0, fov: 62, shake: 0, roll: 0, ready: false };
+  const S = { quality: 2, mode: 'menu', orbit: 0 };
+
+  function setRace(next) {
+    for (const v of visuals) {
+      scene.remove(v.root, v.rider);
+      v.dispose();
+    }
+    race = next;
+    visuals = race.racers.map((r) => {
+      const v = new SkiVisual(r.base.id, ...LIVERY[r.name]);
+      scene.add(v.root);
+      return v;
+    });
+    spray.clear();
+    cam.ready = false;
+  }
+
+  function resize() {
+    const w = canvas.clientWidth || innerWidth, h = canvas.clientHeight || innerHeight;
+    const pr = Math.min(devicePixelRatio, 2) * [0.6, 0.8, 1][S.quality] * (S.quality < 2 ? 1 : Math.min(1, 1600 / (w * Math.min(devicePixelRatio, 2)) + 0.25));
+    renderer.setPixelRatio(pr);
+    renderer.setSize(w, h, false);
+    mirrorRT.setSize(Math.max(2, Math.round(w * pr * 0.5)), Math.max(2, Math.round(h * pr * 0.5)));
+    camera.aspect = w / h;
+    camera.updateProjectionMatrix();
+  }
+  function setQuality(q) {
+    S.quality = clamp(q, 0, 2);
+    water.useRefl.value = S.quality > 0 ? 1 : 0;
+    resize();
+  }
+
+  const R = (a) => (Math.random() - 0.5) * 2 * a;
+  function emitSpray(r, st, dt) {
+    const s = r.ski, sy = Math.sin(st.yaw), cy = Math.cos(st.yaw), v = s.speed;
+    const D = camera.position.distanceTo(st);
+    if (D > 140) return;
+    const near = D < 60 ? 1 : 0.4;
+    const count = (n) => Math.floor(n * dt * near + Math.random());
+    if (s.wet > 0.05 && s.throttle > 0.2 && s.jet > 0.3) {
+      // Cola de gallo del chorro
+      const k = s.throttle * (0.5 + v / 40) * (s.boosting ? 1.6 : 1);
+      for (let i = count(150 * k); i > 0; i--)
+        spray.emit(st.x - sy * 1.9 + R(0.15), st.y + 0.05, st.z - cy * 1.9 + R(0.15), s.vx * 0.5 - sy * 5 + R(0.9) + cy * s.steer * 3, 2.6 + Math.random() * 3 * k, s.vz * 0.5 - cy * 5 + R(0.9) - sy * s.steer * 3, 0.3 + Math.random() * 0.4, 0.4 + Math.random() * 0.35, 0.62);
+    }
+    if (s.wet > 0.1 && v > 7) {
+      // Láminas laterales: más fuertes en la banda interior del giro
+      for (const side of [-1, 1]) {
+        const lean = clamp(st.roll * side * 1.8, 0, 1);
+        for (let i = count((40 + 150 * lean) * Math.min(1, v / 24)); i > 0; i--) {
+          const l = 0.2 + Math.random() * 0.9, o = 2.4 + Math.random() * 2.2 + lean * 3;
+          spray.emit(st.x + sy * l - cy * side * 0.6, st.y + 0.02, st.z + cy * l + sy * side * 0.6, s.vx * 0.72 - cy * side * o, 1 + Math.random() * (1.5 + lean * 2.4), s.vz * 0.72 + sy * side * o, 0.22 + Math.random() * 0.34, 0.35 + Math.random() * 0.35, 0.6);
+        }
+      }
+    }
+  }
+  function burst(s, power) {
+    const n = Math.min(190, 24 + power * 18);
+    for (let i = 0; i < n; i++) {
+      const a = Math.random() * 6.283, o = 1.5 + Math.random() * (1.5 + power * 0.5);
+      spray.emit(s.x + Math.cos(a) * 0.7, s.y, s.z + Math.sin(a) * 0.9, s.vx * 0.6 + Math.cos(a) * o, 1.2 + Math.random() * (1.4 + power * 0.42), s.vz * 0.6 + Math.sin(a) * o, 0.35 + Math.random() * 0.7, 0.45 + Math.random() * 0.55, 0.62);
+    }
+  }
+  function onEvent(e) {
+    if (!race || !e.racer) return;
+    const me = e.racer.isPlayer, s = e.racer.ski;
+    if (e.type === 'land') burst(s, e.impact), me && (cam.shake = Math.min(1, e.impact * 0.07));
+    if (e.type === 'crash') burst(s, 9), me && (cam.shake = 1);
+    if (e.type === 'bump' && me) cam.shake = Math.max(cam.shake, Math.min(0.7, e.power * 0.05));
+    if (e.type === 'rescue' && me) cam.ready = false;
+  }
+
+  function updateRider(r, v, st, dt, alpha) {
+    const s = r.ski;
+    if (s.crashed > 0) {
+      if (!v.fallen) {
+        const side = s.roll > 0 ? -5.5 : 5.5; // hacia un lado, para que la moto no lo tape
+        // El piloto sale despedido y espera flotando hasta volver a subir.
+        v.fallen = { p: new THREE.Vector3(st.x, st.y + 0.9, st.z), v: new THREE.Vector3(s.vx * 0.5 + Math.cos(st.yaw) * side, 4.5, s.vz * 0.5 - Math.sin(st.yaw) * side), a: 0 };
+        v.root.remove(v.rider);
+        scene.add(v.rider);
+        v.rider.rotation.set(0, st.yaw, 0);
+      }
+      const f = v.fallen, h = race.world.height(f.p.x, f.p.z), left = s.crashed / CRASH_TIME;
+      if (f.p.y > h) f.v.y -= 11 * dt;
+      else {
+        if (f.v.y < -2) burst({ x: f.p.x, y: h, z: f.p.z, vx: f.v.x, vz: f.v.z }, 5);
+        f.v.multiplyScalar(Math.exp(-4.5 * dt));
+        f.v.y = (h - f.p.y) * 6;
+        f.a = lerp(f.a, 0, dt * 4);
+      }
+      if (f.p.y > h + 0.2) f.a += dt * 6;
+      f.p.addScaledVector(f.v, dt);
+      if (left < 0.4) f.p.lerp(A.set(st.x, st.y, st.z), Math.min(1, dt * 7));
+      v.rider.position.copy(f.p);
+      v.rider.position.y -= f.p.y > h + 0.4 ? 0.8 : 0.85;
+      v.rider.rotation.x = f.a;
+    } else if (v.fallen) {
+      v.fallen = null;
+      scene.remove(v.rider);
+      v.root.add(v.rider);
+      v.rider.position.set(0, 0, 0);
+      v.rider.rotation.set(0, 0, 0);
+    }
+    v.pose(dt, s.steer, s.lean, clamp(s.airT * 4, 0, 1), Math.min(1, s.speed / 20));
+  }
+
+  const A = new THREE.Vector3(), B = new THREE.Vector3();
+  function updateCamera(st, s, dt) {
+    if (S.mode === 'menu') {
+      S.orbit += dt;
+      const a = st.yaw - 0.95 + Math.sin(S.orbit * 0.22) * 0.3, narrow = camera.aspect < 1;
+      const d = narrow ? 6.4 : 4.7;
+      camera.fov = 44;
+      camera.position.set(st.x + Math.sin(a) * d, 1.25 + st.y * 0.4, st.z + Math.cos(a) * d);
+      // Encuadre: la moto queda a la derecha del menú
+      const o = narrow ? 0 : 1.35;
+      camera.up.set(0, 1, 0);
+      camera.lookAt(st.x - Math.cos(a) * o, (narrow ? -0.6 : 0.62) + st.y * 0.5, st.z + Math.sin(a) * o);
+      camera.updateProjectionMatrix();
+      return;
+    }
+    const v = s.speed;
+    const vel = v > 5 ? Math.atan2(s.vx, s.vz) : st.yaw;
+    const want = st.yaw + wrapAngle(vel - st.yaw) * 0.35;
+    if (!cam.ready) cam.yaw = want;
+    cam.yaw += wrapAngle(want - cam.yaw) * (1 - Math.exp(-5.2 * dt));
+    const back = 5.6 + v * 0.035 + (s.boosting ? 0.7 : 0), up = 2.25;
+    B.set(st.x - Math.sin(cam.yaw) * back, 0, st.z - Math.cos(cam.yaw) * back);
+    const floor = race.world.height(B.x, B.z) + 1.0;
+    const y = Math.max(st.y * 0.8 + up, floor);
+    if (!cam.ready) {
+      cam.back = back;
+      cam.pos.y = y;
+      cam.look.y = st.y + 1.1;
+      cam.ready = true;
+    }
+    cam.back = lerp(cam.back, back, 1 - Math.exp(-3 * dt));
+    cam.pos.set(st.x - Math.sin(cam.yaw) * cam.back, Math.max(lerp(cam.pos.y, y, 1 - Math.exp(-7 * dt)), floor - 0.35), st.z - Math.cos(cam.yaw) * cam.back);
+    cam.look.set(st.x + Math.sin(cam.yaw) * 5, lerp(cam.look.y, st.y * 0.85 + 1.15, 1 - Math.exp(-9 * dt)), st.z + Math.cos(cam.yaw) * 5);
+    cam.shake *= Math.exp(-5 * dt);
+    const q = cam.shake * 0.22 + (s.boosting ? 0.012 : 0);
+    camera.position.copy(cam.pos).add(A.set(R(q), R(q), R(q)));
+    cam.roll = lerp(cam.roll, clamp(st.roll, -0.6, 0.6) * 0.16 * (s.airT > 0 ? 0.3 : 1), 1 - Math.exp(-5 * dt));
+    camera.up.set(-Math.cos(cam.yaw) * Math.sin(cam.roll), Math.cos(cam.roll), Math.sin(cam.yaw) * Math.sin(cam.roll));
+    camera.lookAt(cam.look);
+    cam.fov = lerp(cam.fov, 60 + v * 0.38 + (s.boosting ? 7 : 0), 1 - Math.exp(-3.5 * dt));
+    camera.fov = camera.aspect < 1 ? cam.fov * 1.2 : cam.fov;
+    camera.updateProjectionMatrix();
+  }
+
+  const st = { x: 0, y: 0, z: 0, yaw: 0, pitch: 0, roll: 0 };
+  function frame(alpha, dt) {
+    const t = lerp(race.prevTime, race.time, alpha);
+    let mine;
+    race.racers.forEach((r, i) => {
+      const s = r.ski, p = r.prev, v = visuals[i];
+      for (const k in st) st[k] = lerp(p[k], s[k], alpha);
+      if (Math.abs(s.pitch - p.pitch) > 2) st.pitch = s.pitch;
+      if (Math.abs(s.roll - p.roll) > 2) st.roll = s.roll;
+      v.root.position.set(st.x, st.y, st.z);
+      v.root.rotation.set(-st.pitch, st.yaw, st.roll, 'YXZ');
+      updateRider(r, v, st, dt, alpha);
+      if (dt > 0) emitSpray(r, st, dt);
+      if (r.isPlayer) mine = { ...st, s };
+    });
+    if (dt > 0) spray.update(dt, race.world.height);
+    updateCamera(mine, mine.s, dt);
+    const fwd = S.mode === 'menu' ? 0 : 14;
+    sun.target.position.set(mine.x + Math.sin(cam.yaw) * fwd, 0, mine.z + Math.cos(cam.yaw) * fwd);
+    sun.position.copy(sun.target.position).addScaledVector(SUN, 150);
+    dome.position.copy(camera.position);
+    water.update(t, camera.position.x, camera.position.z, race.wake);
+    world.update(t, race.phase === 'finished' || S.mode === 'menu' ? -1 : race.player.gate);
+    if (S.quality > 0) renderMirror();
+    pipeline.render();
+  }
+
+  resize();
+  addEventListener('resize', resize);
+  return {
+    renderer, camera, state: S, setRace, frame, onEvent, setQuality,
+    backend: renderer.backend.isWebGPUBackend ? 'WebGPU' : 'WebGL2',
+    setMode(m) {
+      S.mode = m;
+      cam.ready = false;
+    },
+  };
+}

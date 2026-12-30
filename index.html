@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Marejada: carreras de motos de agua</title>
+<meta name="claude:search" content="Juego arcade de carreras de motos de agua en 3D, en español. Se compite a dos vueltas contra cinco rivales en una cala mediterránea al atardecer, saltando olas y rodeando boyas. Se maneja con teclado o mando. Jet ski racing game, similar in spirit to Wave Race or Rapid Tide.">
+</head>
+<body>
+<canvas id="view"></canvas>
+
+<section id="menu" hidden>
+  <h1>Marejada</h1>
+  <p class="lead">Dos vueltas a Cala Brava. Cinco rivales. El mar decide el resto.</p>
+  <div id="skis" role="radiogroup" aria-label="Elige moto"></div>
+  <dl id="stats"></dl>
+  <button id="start" class="go">Correr</button>
+  <p id="best"></p>
+  <p id="touch" hidden>Para pilotar hace falta teclado o mando. <button id="watch" class="link">Ver una carrera automática</button></p>
+  <ul class="keys">
+    <li><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> o flechas: gas, giro y freno</li>
+    <li><kbd>Espacio</kbd> turbo</li>
+    <li><kbd>Mayús</kbd> peso atrás; suelta en la cresta para saltar</li>
+    <li>En el aire, <kbd>Mayús</kbd> + dirección: acrobacia</li>
+  </ul>
+</section>
+
+<section id="hud" hidden>
+  <div class="pos"><b id="place">6</b><span>/6</span></div>
+  <div class="time"><b id="clock">0:00.00</b><span id="lap">Vuelta 1 de 2</span></div>
+  <canvas id="map" width="320" height="260"></canvas>
+  <div class="speed">
+    <div class="num"><b id="kmh">0</b><span>km/h</span></div>
+    <div class="turbo" id="turboBox"><i id="turbo"></i></div>
+    <span class="cap" id="turboText">Turbo</span>
+  </div>
+  <div id="buoy"></div>
+  <div id="feed" aria-live="polite"></div>
+  <div id="big"></div>
+</section>
+
+<section id="pause" class="sheet" hidden>
+  <h2>En pausa</h2>
+  <button id="resume" class="go">Seguir</button>
+  <button id="restart">Reiniciar carrera</button>
+  <button id="quit">Cambiar de moto</button>
+</section>
+
+<section id="results" class="sheet" hidden>
+  <h2 id="resTitle"></h2>
+  <ol id="table"></ol>
+  <p id="record"></p>
+  <button id="again" class="go">Otra carrera</button>
+  <button id="back">Cambiar de moto</button>
+</section>
+
+<div id="loading"><h1>Marejada</h1><p id="loadText">Preparando el mar…</p></div>
+<script type="module" src="/src/main.js"></script>
+</body>
+</html>
