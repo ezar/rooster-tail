@@ -7,11 +7,12 @@ import { clamp, wrapAngle } from './util.js';
 export const MODELS = {
   agil: { id: 'agil', name: 'Libélula', kind: 'Ágil', vmax: 27, accel: 11.5, turn: 1.55, grip: 2.7, air: 1.2, stats: [3, 5, 5] },
   equilibrada: { id: 'equilibrada', name: 'Marrajo', kind: 'Equilibrada', vmax: 28.2, accel: 10.5, turn: 1.32, grip: 2.4, air: 1, stats: [4, 4, 4] },
-  rapida: { id: 'rapida', name: 'Tramontana', kind: 'Rápida', vmax: 29.6, accel: 9.8, turn: 1.22, grip: 2.1, air: 0.86, stats: [5, 3, 3] },
+  rapida: { id: 'rapida', name: 'Tramontana', kind: 'Rápida', vmax: 29.6, accel: 9.8, turn: 1.27, grip: 2.1, air: 0.86, stats: [5, 3, 3] },
 };
 
 const G = 11.5;
 const FLOAT = 0.26; // calado: por encima de esto el casco ya no toca el agua
+const SKIM = 0.35; // margen de contacto en metros
 const TAU = Math.PI * 2;
 const C0 = 0.12;
 export const CRASH_TIME = 2.4;
@@ -81,19 +82,21 @@ export class Ski {
     let lv = this.vx * rx + this.vz * rz;
 
     const depth = h + Math.min(0.1, Math.abs(fv) * 0.004) - this.y;
-    const wet = clamp((depth + FLOAT) / FLOAT, 0, 1);
+    const buoy = clamp((depth + FLOAT) / FLOAT, 0, 1);
+    // Contacto con margen: en el rizado la bomba sigue tragando agua y hay control; solo se vuela en saltos de verdad.
+    const wet = clamp((depth + FLOAT + SKIM) / SKIM, 0, 1);
     const wasAir = this.airT;
     this.wet = wet;
     const rearDepth = hB - (this.y - Math.sin(this.pitch) * 1.25) + FLOAT;
     const upright = Math.cos(this.pitch) > 0.3 && Math.cos(this.roll) > 0.3;
-    this.jet = upright ? clamp(rearDepth / 0.2, 0, 1) : 0;
+    this.jet = upright ? clamp((rearDepth + SKIM) / SKIM, 0, 1) : 0;
 
     // --- vertical
     let ay = -G;
     if (depth > -FLOAT) {
       const rel = surfV - this.vy;
-      ay += clamp((G * (depth + FLOAT)) / FLOAT + (rel > 0 ? 7.5 * rel : 2.2 * rel) * wet, -G * 0.6, 95);
-    }
+      ay += clamp((G * (depth + FLOAT)) / FLOAT + (rel > 0 ? 7.5 * rel : 2.2 * rel) * buoy, -G * 0.6, 95);
+    } else if (wet > 0) ay -= 9 * wet; // succión del casco
     this.vy += ay * dt;
 
     if (wet > 0 && this.vy > 7) this.vy = 7; // un salto enorme sería ingobernable

@@ -42,6 +42,22 @@ test('sin gas gira menos del 25 % que con gas', () => {
   assert.ok(turn(0) < 0.25 * turn(1), `${turn(0)} vs ${turn(1)}`);
 });
 
+test('con rizado suave mantiene el contacto; una ola grande la hace volar', () => {
+  const contact = (amp, len) => {
+    const s = new Ski(), w = flat();
+    w.height = (x, z) => amp * Math.sin((z * 2 * Math.PI) / len);
+    run(s, { ...idle, throttle: 1 }, 6, w);
+    let on = 0;
+    for (let i = 0; i < 960; i++) {
+      s.step(DT, { ...idle, throttle: 1 }, w);
+      on += s.wet > 0;
+    }
+    return on / 960;
+  };
+  assert.ok(contact(0.14, 18) > 0.95, `rizado ${contact(0.14, 18)}`);
+  assert.ok(contact(1.1, 46) < 0.8, `ola ${contact(1.1, 46)}`);
+});
+
 test('steer positivo gira a la derecha', () => {
   const s = new Ski(), w = flat();
   run(s, { ...idle, throttle: 1, steer: 1 }, 2, w);

@@ -171,24 +171,29 @@ export async function createScene(canvas, track, { forceWebGL = false } = {}) {
       if (!v.fallen) {
         const side = s.roll > 0 ? -5.5 : 5.5; // hacia un lado, para que la moto no lo tape
         // El piloto sale despedido y espera flotando hasta volver a subir.
-        v.fallen = { p: new THREE.Vector3(st.x, st.y + 0.9, st.z), v: new THREE.Vector3(s.vx * 0.5 + Math.cos(st.yaw) * side, 4.5, s.vz * 0.5 - Math.sin(st.yaw) * side), a: 0 };
+        v.fallen = { p: new THREE.Vector3(st.x, st.y + 0.9, st.z), v: new THREE.Vector3(s.vx * 0.5 + Math.cos(st.yaw) * side, 4.5, s.vz * 0.5 - Math.sin(st.yaw) * side), a: 0, side: Math.sign(side) };
         v.root.remove(v.rider);
         scene.add(v.rider);
         v.rider.rotation.set(0, st.yaw, 0);
       }
       const f = v.fallen, h = race.world.height(f.p.x, f.p.z), left = s.crashed / CRASH_TIME;
-      if (f.p.y > h) f.v.y -= 11 * dt;
+      if (f.p.y > h && !f.afloat) f.v.y -= 11 * dt;
       else {
-        if (f.v.y < -2) burst({ x: f.p.x, y: h, z: f.p.z, vx: f.v.x, vz: f.v.z }, 5);
-        f.v.multiplyScalar(Math.exp(-4.5 * dt));
-        f.v.y = (h - f.p.y) * 6;
+        if (!f.afloat) burst({ x: f.p.x, y: h, z: f.p.z, vx: f.v.x, vz: f.v.z }, 5);
+        f.afloat = true;
+        f.v.set(s.vx, 0, s.vz);
+        f.p.y = lerp(f.p.y, h, 1 - Math.exp(-8 * dt));
         f.a = lerp(f.a, 0, dt * 4);
+        // Nada junto a la moto, visible para la cámara, hasta que vuelve a subir
+        const k = 1 - Math.exp(-3.5 * dt), c = Math.cos(st.yaw), q = Math.sin(st.yaw);
+        f.p.x += (st.x + c * f.side * 2.3 + q * 1.6 - f.p.x) * k;
+        f.p.z += (st.z - q * f.side * 2.3 + c * 1.6 - f.p.z) * k;
       }
-      if (f.p.y > h + 0.2) f.a += dt * 6;
+      if (!f.afloat) f.a += dt * 6;
       f.p.addScaledVector(f.v, dt);
-      if (left < 0.4) f.p.lerp(A.set(st.x, st.y, st.z), Math.min(1, dt * 7));
+      if (left < 0.22) f.p.lerp(A.set(st.x, st.y, st.z), Math.min(1, dt * 7));
       v.rider.position.copy(f.p);
-      v.rider.position.y -= f.p.y > h + 0.4 ? 0.8 : 0.85;
+      v.rider.position.y -= 0.85;
       v.rider.rotation.x = f.a;
     } else if (v.fallen) {
       v.fallen = null;
