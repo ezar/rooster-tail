@@ -1,15 +1,27 @@
 import * as THREE from 'three/webgpu';
-import { Fn, instancedDynamicBufferAttribute, uv, positionView, texture, vec4, vec3, mix } from 'three/tsl';
+import { Fn, instancedDynamicBufferAttribute, fract, uv, positionView, texture, vec2, vec4, vec3, mix } from 'three/tsl';
 import { rng } from '../sim/util.js';
 
-const N = 4200;
+const N = 6000;
 
 function puff() {
-  const n = 64, d = new Uint8Array(n * n * 4), r = rng(3);
-  // Muchas gotas pequeñas y un poco de neblina: agua, no humo.
-  const blobs = Array.from({ length: 70 }, (_, i) => [0.5 + (r() - 0.5) * 0.8, 0.5 + (r() - 0.5) * 0.8, i < 5 ? 0.12 + r() * 0.06 : 0.012 + r() * 0.026, i < 5 ? 0.16 : 0.9]);
+  const n = 256, d = new Uint8Array(n * n * 4);
+  // Cuatro dibujos distintos: cordones de gotas finas sobre un velo de agua pulverizada
+  const cell = (seed) => {
+    const q = rng(seed), out = [];
+    for (let i = 0; i < 6; i++) out.push([0.5 + (q() - 0.5) * 0.42, 0.5 + (q() - 0.5) * 0.42, 0.1 + q() * 0.08, 0.07]);
+    for (let k = 0; k < 11; k++) {
+      const a = q() * 6.283, x = 0.5 + (q() - 0.5) * 0.3, y = 0.5 + (q() - 0.5) * 0.3, l = 0.12 + q() * 0.22;
+      for (let i = 0; i < 15; i++) {
+        const t = q(), w = (q() - 0.5) * 0.09;
+        out.push([x + Math.cos(a) * l * t - Math.sin(a) * w, y + Math.sin(a) * l * t + Math.cos(a) * w, 0.008 + q() ** 3 * 0.02, 1]);
+      }
+    }
+    return out;
+  };
+  const cells = [cell(3), cell(14), cell(25), cell(36)], h = n / 2;
   for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
-    const x = (i + 0.5) / n, y = (j + 0.5) / n;
+    const x = ((i % h) + 0.5) / h, y = ((j % h) + 0.5) / h, blobs = cells[(i < h ? 0 : 1) + (j < h ? 0 : 2)];
     let a = 0;
     for (const [bx, by, s, k] of blobs) a += Math.exp(-((x - bx) ** 2 + (y - by) ** 2) / (s * s)) * k;
     const edge = Math.max(0, 1 - Math.hypot(x - 0.5, y - 0.5) * 2);
@@ -36,10 +48,11 @@ export class Spray {
     this.next = 0;
     const p = instancedDynamicBufferAttribute(this.pos), f = instancedDynamicBufferAttribute(this.fx);
     const m = new THREE.SpriteNodeMaterial({ transparent: true, depthWrite: false });
-    m.positionNode = p.xyz;
+    m.positionNode = p.xyz.add(vec3(0, p.w.mul(0.55), 0)); // apoyada en el agua, no cortada por ella
     m.scaleNode = p.w;
     m.rotationNode = f.y;
-    const map = texture(puff(), uv());
+    const cell = vec2(fract(f.y.mul(7.3)).mul(2).floor(), fract(f.y.mul(3.1)).mul(2).floor());
+    const map = texture(puff(), uv().mul(0.96).add(0.02).add(cell).mul(0.5));
     m.colorNode = Fn(() => vec4(mix(vec3(0.6, 0.55, 0.62), vec3(1.25, 0.95, 0.78), uv().y), map.a.mul(f.x).mul(positionView.z.negate().smoothstep(1.2, 4.5))))();
     this.mesh = new THREE.Sprite(m);
     this.mesh.count = N;

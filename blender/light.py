@@ -2,37 +2,17 @@
 import sys, json, time
 import numpy as np
 from PIL import Image
-from scipy.ndimage import zoom, gaussian_filter, map_coordinates
+from scipy.ndimage import zoom, gaussian_filter
 from common import *
+from cove import K, SUN, place, relief, terrain
 
 t0 = time.time()
 log = lambda *a: print(f'[luz {time.time() - t0:.0f}s]', *a, flush=True)
 D = json.load(open(sys.argv[1]))
 w, h, c = D['w'], D['h'], D['c']
-H = np.array(D['g'], np.float32).reshape(h, w)
 
-# --- relieve fino: barrancos ladera abajo y bancales de roca, solo tierra adentro
-K = 3
-Z = zoom(H, K, order=3)[: (h - 1) * K + 1, : (w - 1) * K + 1]
-hh, ww = Z.shape
-r = np.random.RandomState(3)
-def fb(s0, octs, seed):
-    o, a = np.zeros_like(Z), 1.0
-    q = np.random.RandomState(seed)
-    for i in range(octs):
-        n = q.rand(int(hh / s0) + 6, int(ww / s0) + 6)
-        y, x = np.mgrid[0:hh, 0:ww].astype(np.float32) / s0 + 2
-        o += a * (map_coordinates(n, [y, x], order=3, mode='wrap') - 0.5)
-        a, s0 = a * 0.5, s0 / 2
-    return o
-smoothz = gaussian_filter(Z, 9)
-gy, gx = np.gradient(smoothz)
-sl = np.hypot(gx, gy) / (c / K)
-land = np.clip((Z - 1.6) / 5, 0, 1)
-ridge = 1 - np.abs(fb(22, 5, 1)) * 3.2
-cliffs = np.clip((sl - 0.45) * 2, 0, 1)
-det = land * (ridge * 1.5 * (0.35 + cliffs) + fb(7, 3, 2) * 1.1 * (0.4 + cliffs) + np.sin(smoothz * 1.5 + fb(40, 3, 5) * 5) * 0.32 * cliffs)
-Z2 = Z + det
+H, Z2, det = relief(D)
+hh, ww = Z2.shape
 ny, nx = np.gradient(Z2 - zoom(H, K, order=1)[:hh, :ww], c / K)      # lo que falta respecto a la malla del juego
 gm = np.clip(np.stack([nx, ny], -1) / 3 + 0.5, 0, 1)
 size = (2048, 2048 * (hh - 1) // (ww - 1))
@@ -43,45 +23,15 @@ log('relieve', os.path.getsize(OUT + '/relieve.webp') // 1024, 'KB', size)
 # --- escena: terreno (con el mar a cota 0) y objetos en su sitio
 bpy.ops.wm.open_mainfile(filepath=f'{HERE}/escena.blend')
 s = bpy.context.scene
-protos = {o.name: o for o in s.objects if o.type == 'MESH'}
-for o in protos.values():
-    s.collection.objects.unlink(o)
-for k, L in D['things'].items():
-    if k in ('sailboat', 'buoy'):
-        continue
-    for i, p in enumerate(L):
-        o = bpy.data.objects.new(f'{k}.{i}', protos[k].data)
-        s.collection.objects.link(o)
-        o.location = G(p['x'], p['y'], p['z'])
-        o.rotation_euler = (0, 0, p['yaw'])
-        o.scale = (p['s'],) * 3
-q = 2
-Zb = np.maximum(Z2[::q, ::q], 0)
-bh, bw = Zb.shape
-X, Y = np.meshgrid(D['x0'] + np.arange(bw) * c / K * q, D['z0'] + np.arange(bh) * c / K * q)
-co = np.stack([X, -Y, Zb], -1).reshape(-1, 3)
-idx = np.arange(bh * bw).reshape(bh, bw)
-quads = np.stack([idx[:-1, :-1], idx[1:, :-1], idx[1:, 1:], idx[:-1, 1:]], -1).reshape(-1, 4)
-me = bpy.data.meshes.new('terreno')
-me.vertices.add(len(co))
-me.vertices.foreach_set('co', co.astype(np.float32).ravel())
-me.loops.add(len(quads) * 4)
-me.loops.foreach_set('vertex_index', quads.astype(np.int32).ravel())
-me.polygons.add(len(quads))
-me.polygons.foreach_set('loop_start', np.arange(0, len(quads) * 4, 4, dtype=np.int32))
-me.update(calc_edges=True)
-uv = me.uv_layers.new(name='UVMap')
-u = np.stack([(X - X.min()) / np.ptp(X), 1 - (Y - Y.min()) / np.ptp(Y)], -1).reshape(-1, 2)
-uv.data.foreach_set('uv', u[quads.ravel()].astype(np.float32).ravel())
-me.shade_smooth()
-T = link(me, 'terreno')
+place(D)
+T = terrain(D, 0)
+me = T.data
 mt = bpy.data.materials.new('horno')
 mt.use_nodes = True
 me.materials.append(mt)
 nt = mt.node_tree
 out = next(n for n in nt.nodes if n.type == 'OUTPUT_MATERIAL')
-SUN = Vector(G(-0.5, 0.155, -1)).normalized()       # el mismo sol que src/gfx/sky.js
-BS = (1536, 1536 * (bh - 1) // (bw - 1))
+BS = (1536, 1536 * (hh - 1) // (ww - 1))
 s.render.engine = 'CYCLES'
 s.render.bake.margin = 2
 

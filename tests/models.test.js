@@ -31,3 +31,12 @@ for (const id of ['agil', 'equilibrada', 'rapida', 'piloto']) test(`modelo ${id}
     for (const k of ['sh', 'el', 'wrist', 'hand', 'hp', 'kn', 'ank']) assert.ok(Math.abs(h.rest[k + 'L'][0] + h.rest[k + 'R'][0]) < 1e-3, `simetría ${k}`);
   } else assert.ok(h.lods[0].bars > 0, 'manillar separado');
 });
+
+test('escenario: fichero coherente y con acabado para cada material', () => {
+  const b = readFileSync('assets/escena.bin'), n = b.readUInt32LE(0), h = JSON.parse(b.subarray(4, 4 + n).toString());
+  const src = readFileSync('src/gfx/scenery.js', 'utf8');
+  for (const m of h.mats) assert.match(src, new RegExp(`\\b${m}: \\[`), `falta acabado para ${m}`);
+  let size = 4 + n;
+  for (const d of Object.values(h.things)) size += d.verts * 20 + Math.ceil((d.tris * 6) / 4) * 4;
+  assert.equal(b.length, size);
+});

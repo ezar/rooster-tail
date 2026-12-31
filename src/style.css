@@ -14,7 +14,8 @@ button:focus-visible { outline: 3px solid var(--sun); outline-offset: 3px; }
 #menu { position: fixed; inset: 0; padding: clamp(20px, 5vh, 56px) clamp(20px, 5vw, 76px); display: flex; flex-direction: column; align-items: flex-start; justify-content: safe center; gap: 16px; background: linear-gradient(90deg, rgb(35 18 40 / .8), rgb(35 18 40 / .42) 34%, transparent 58%); overflow: auto; }
 .lead { margin: 0; font-size: 23px; max-width: 26em; }
 #skis { display: flex; gap: 6px; margin-top: 10px; flex-wrap: wrap; }
-#skis button { text-align: left; padding: 9px 26px 10px 18px; background: rgb(255 244 228 / .13); clip-path: polygon(9px 0, 100% 0, calc(100% - 9px) 100%, 0 100%); }
+#skis img { display: block; width: 116px; height: 64px; object-fit: contain; margin: -2px 0 3px; filter: drop-shadow(0 5px 6px rgb(20 8 24 / .45)); }
+#skis button { text-align: left; padding: 8px 16px 9px 16px; background: rgb(255 244 228 / .13); clip-path: polygon(9px 0, 100% 0, calc(100% - 9px) 100%, 0 100%); }
 #skis button:hover { background: rgb(255 244 228 / .25); }
 #skis button[aria-checked=true] { background: var(--cream); color: var(--ink); }
 #skis b { display: block; font: italic 700 27px/1.05 'Barlow Condensed', sans-serif; }
@@ -62,7 +63,7 @@ kbd { font: 600 14px/1 'Barlow Condensed', sans-serif; display: inline-block; pa
 #table li.me { background: var(--cream); color: var(--ink); font-weight: 700; }
 #table small { font-size: 16px; opacity: .8; }
 #record { margin: 0; font-size: 21px; }
-#loading { position: fixed; inset: 0; display: grid; place-content: center; justify-items: center; gap: 22px; background: linear-gradient(#3b2547, #b34a3c 58%, #f0874a 60%, #213c4c 60.4%, #142632); text-align: center; padding: 20px; transition: opacity .6s; }
+#loading { position: fixed; inset: 0; display: flex; flex-direction: column; justify-content: flex-end; align-items: flex-start; gap: 12px; background: linear-gradient(transparent 45%, rgb(20 14 30 / .78)), url('../assets/portada.webp') 62% 50% / cover #2b2440; padding: clamp(20px, 6vh, 64px) clamp(20px, 5vw, 76px); transition: opacity .6s; }
 #loading p { margin: 0; font-size: 22px; max-width: 30em; }
 #loading.done { opacity: 0; pointer-events: none; }
 
@@ -75,6 +76,9 @@ kbd { font: 600 14px/1 'Barlow Condensed', sans-serif; display: inline-block; pa
   #buoy { bottom: auto; top: 118px; font-size: 20px; } #feed div { font-size: 26px; }
 }
 @media (max-width: 720px) { .keys { display: none; } }
+@media (max-width: 480px) { #skis { flex-wrap: nowrap; gap: 4px; } }
+@media (max-width: 1100px), (max-height: 640px) { #menu h1 { font-size: clamp(54px, 9vw, 92px); } #menu { gap: 11px; } .lead { font-size: 20px; } #skis { margin-top: 0; } #skis img { width: 92px; height: 50px; } #skis b { font-size: 23px; } #skis button { padding: 6px 13px 7px; } #stats { gap: 2px 10px; } }
+@media (max-width: 480px) { #skis img { width: 84px; height: 46px; } #skis b { font-size: 20px; } #skis button { padding: 6px 9px 7px 10px; font-size: 16px; } }
 
 /* --- Táctil --- */
 html, body { overscroll-behavior: none; -webkit-touch-callout: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent; }
@@ -109,6 +113,7 @@ html, body { overscroll-behavior: none; -webkit-touch-callout: none; -webkit-use
   .touch #feed { top: 26%; }
 }
 @media (max-height: 460px) {
+  #skis img { display: none; } #skis button { padding: 7px 18px 8px 14px; }
   #menu { gap: 9px; padding-block: 14px; justify-content: safe center; background: linear-gradient(90deg, rgb(35 18 40 / .85), rgb(35 18 40 / .5) 45%, transparent 75%); }
   #menu h1 { font-size: 58px; } .lead { display: none; } #skis { margin-top: 0; } #stats { gap: 3px 10px; }
   .touch #touchHelp { max-width: 27em; font-size: 16px; line-height: 1.3; } #start { margin-top: 0; }

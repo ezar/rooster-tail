@@ -1,5 +1,7 @@
 # Rooster Tail
 
+![Rooster Tail](assets/portada.webp)
+
 Carreras de motos de agua en el navegador: dos vueltas a Cala Brava contra cinco rivales.
 Three.js (WebGPU, con WebGL 2 como alternativa), física propia a 120 Hz y sonido sintetizado con Web Audio.
 
@@ -29,14 +31,27 @@ Turbo, Salto y Freno. En el aire, Salto + deslizar hace una acrobacia.
 
 Motos y piloto se generan con scripts de Blender y se hornean a `assets/`. En `blender/` están los scripts y un
 `.blend` por modelo para abrirlo y mirarlo. Los `.blend` son una salida: para que un cambio llegue al juego hay que
-hacerlo en el script y volver a hornear (Python 3.13 con `pip install bpy pillow scikit-image fonttools brotli`):
+hacerlo en el script y volver a hornear (Python 3.13 con `pip install bpy pillow scipy scikit-image fonttools brotli`):
 
     cd blender && python bake.py equilibrada   # agil | equilibrada | rapida | piloto
+
+El escenario sigue el mismo camino. Si cambias el trazado, el relieve o la colocación (`src/gfx/placement.js`), hay que
+volver a hornear la luz, porque las sombras de la cala están calculadas de antemano:
+
+    python scenery.py                      # casas, faro, pinos, rocas, barcas y boyas
+    python textures.py                     # roca, arena, matorral, espuma y follaje
+    node ../tools/export-scene.mjs /tmp/scene.json && python light.py /tmp/scene.json
+
+Las imágenes del menú y la portada son renders de Cycles:
+
+    python renders.py motos
+    node ../tools/export-sky.mjs /tmp/sky.f32 && python renders.py portada /tmp/scene.json
 
 ## Dónde tocar
 
 - `src/sim/ski.js`: manejo y las tres motos (`MODELS`).
-- `src/sim/waves.js`: oleaje. La física y el shader del agua leen los mismos valores.
+- `src/sim/waves.js`: oleaje y corriente. La física y el shader del agua leen los mismos valores.
+- `src/sim/wake.js`: estelas; rebotan en la orilla y mueven motos y boyas.
 - `src/sim/track.js`: trazado (`POINTS`) y boyas (`BUOYS`).
 - `src/sim/race.js`: vueltas, rivales (`RIVALS`), premios y penalizaciones.
 - `src/gfx/`: agua, cielo, terreno, modelos y salpicaduras. `src/audio.js`: sonido.

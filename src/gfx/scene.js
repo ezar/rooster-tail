@@ -147,16 +147,16 @@ export async function createScene(canvas, track, { forceWebGL = false, light = f
     if (s.wet > 0.05 && s.throttle > 0.2 && s.jet > 0.3) {
       // Cola de gallo del chorro
       const k = s.throttle * (0.5 + v / 40) * (s.boosting ? 1.6 : 1);
-      for (let i = count(150 * k); i > 0; i--)
-        spray.emit(st.x - sy * 1.9 + R(0.15), st.y + 0.05, st.z - cy * 1.9 + R(0.15), s.vx * 0.5 - sy * 5 + R(0.9) + cy * s.steer * 3, 2.6 + Math.random() * 3 * k, s.vz * 0.5 - cy * 5 + R(0.9) - sy * s.steer * 3, 0.3 + Math.random() * 0.4, 0.4 + Math.random() * 0.35, 0.62);
+      for (let i = count(230 * k); i > 0; i--)
+        spray.emit(st.x - sy * 1.9 + R(0.15), st.y + 0.05, st.z - cy * 1.9 + R(0.15), s.vx * 0.5 - sy * 5 + R(0.9) + cy * s.steer * 3, 2.8 + Math.random() * 3.6 * k, s.vz * 0.5 - cy * 5 + R(0.9) - sy * s.steer * 3, 0.26 + Math.random() * 0.42, 0.45 + Math.random() * 0.45, 0.8);
     }
     if (s.wet > 0.1 && v > 7) {
       // Láminas laterales: más fuertes en la banda interior del giro
       for (const side of [-1, 1]) {
         const lean = clamp(st.roll * side * 1.8, 0, 1);
-        for (let i = count((40 + 150 * lean) * Math.min(1, v / 24)); i > 0; i--) {
+        for (let i = count((60 + 190 * lean) * Math.min(1, v / 24)); i > 0; i--) {
           const l = 0.2 + Math.random() * 0.9, o = 2.4 + Math.random() * 2.2 + lean * 3;
-          spray.emit(st.x + sy * l - cy * side * 0.6, st.y + 0.02, st.z + cy * l + sy * side * 0.6, s.vx * 0.72 - cy * side * o, 1 + Math.random() * (1.5 + lean * 2.4), s.vz * 0.72 + sy * side * o, 0.22 + Math.random() * 0.34, 0.35 + Math.random() * 0.35, 0.6);
+          spray.emit(st.x + sy * l - cy * side * 0.6, st.y + 0.02, st.z + cy * l + sy * side * 0.6, s.vx * 0.72 - cy * side * o, 1 + Math.random() * (1.5 + lean * 2.4), s.vz * 0.72 + sy * side * o, 0.2 + Math.random() * 0.36, 0.35 + Math.random() * 0.4, 0.75);
         }
       }
     }
@@ -295,7 +295,7 @@ export async function createScene(canvas, track, { forceWebGL = false, light = f
   resize();
   addEventListener('resize', resize);
   return {
-    renderer, camera, state: S, setRace, frame, onEvent, setQuality,
+    renderer, camera, spray, state: S, setRace, frame, onEvent, setQuality,
     backend: renderer.backend.isWebGPUBackend ? 'WebGPU' : 'WebGL2',
     setMode(m) {
       S.mode = m;
