@@ -6,12 +6,14 @@ import lightCala from '../../assets/luz.webp?inline';
 import reliefCala from '../../assets/relieve.webp?inline';
 import lightTrueno from '../../assets/luz-trueno.webp?inline';
 import reliefTrueno from '../../assets/relieve-trueno.webp?inline';
+import lightLuna from '../../assets/luz-luna.webp?inline';
+import reliefLuna from '../../assets/relieve-luna.webp?inline';
 import soilMap from '../../assets/suelo.webp?inline';
 import waterMap from '../../assets/agua.webp?inline';
 import { image } from './models.js';
 import { MOODS } from './moods.js';
 
-const BAKED = { cala: [lightCala, reliefCala], trueno: [lightTrueno, reliefTrueno] };
+const BAKED = { cala: [lightCala, reliefCala], trueno: [lightTrueno, reliefTrueno], luna: [lightLuna, reliefLuna] };
 let shared; // suelo y agua: las mismas texturas en todos los circuitos
 
 const C = (h) => vec3(...new THREE.Color(h).toArray());
@@ -43,6 +45,11 @@ export async function loadGround(track, light = false) {
     const gap = smoothstep(0.4, 0.62, texture(water, p.div(560).sub(vec2(time.mul(0.011), time.mul(0.013)))).level(2).b);
     return vec2(v.x.mul(gap.mul(0.9).add(0.1)), v.y);
   });
+  /** Luz de las farolas en el suelo, horneada en Blender (canal azul, en raíz). */
+  const lampAt = mood.night ? Fn(([p]) => {
+    const u = uvOf(p).toVar(), b = outside(u).select(float(0), texture(lit, u).level(0).b);
+    return vec3(...mood.lamp).mul(b.mul(b).mul(4));
+  }) : null;
   /** Altura de la roca vista desde los tres ejes. */
   const rockAt = (p, n, scale) => {
     const w = n.abs().pow(4).toVar(), q = p.div(scale);
@@ -57,7 +64,7 @@ export async function loadGround(track, light = false) {
     return N.mul(det.abs().max(1e-6)).sub(grad).normalize();
   };
   return {
-    mood, soil, water, relief, uvOf, light2, rockAt, bump, light,
+    mood, soil, water, relief, uvOf, light2, lampAt, rockAt, bump, light,
     sunAt: (p) => light2(p).x,
     shadeAt,
     toView: (n) => cameraViewMatrix.mul(vec4(n, 0)).xyz.normalize(),
@@ -97,7 +104,7 @@ export function createLand(track, ground) {
 
   const m = new THREE.MeshStandardNodeMaterial({ metalness: 0 });
   // El color se evalúa primero y deja listo lo que piden después la normal, la rugosidad y la oclusión
-  const gN = property('vec3', 'groundN'), gRough = property('float', 'groundRough'), gOcc = property('float', 'groundOcc');
+  const gN = property('vec3', 'groundN'), gRough = property('float', 'groundRough'), gOcc = property('float', 'groundOcc'), gLamp = property('vec3', 'groundLamp');
   m.colorNode = Fn(() => {
     Discard(positionWorld.y.lessThan(-0.7));
     const P = positionWorld, u = ground.uvOf(P.xz).toVar(), N0 = normalWorldGeometry.toVar();
@@ -146,8 +153,10 @@ export function createLand(track, ground) {
     gRough.assign(mix(ground.mood.soak ? smoothstep(6, 45, positionView.z.negate()).mul(0.3).add(0.66) : float(0.95), float(0.42), wet));
     gRough.assign(mix(mix(gRough, float(0.12), under), float(0.8), froth));
     gOcc.assign(ground.light2(P.xz).y.mul(scrubT.mul(wRock.oneMinus()).mul(wSand.oneMinus()).mul(0.35).add(0.75)).clamp(0, 1));
+    if (ground.lampAt) gLamp.assign(col.mul(ground.lampAt(P.xz)));
     return col;
   })();
+  if (ground.lampAt) m.emissiveNode = gLamp;
   m.normalNode = gN;
   m.roughnessNode = gRough;
   m.aoNode = gOcc;

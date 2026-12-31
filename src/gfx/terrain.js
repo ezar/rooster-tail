@@ -58,7 +58,7 @@ function banner() {
   return t;
 }
 
-function startArch(track) {
+function startArch(track, night) {
   const p = track.at(0, 0), g = new THREE.Group();
   g.position.set(p.x, 0, p.z);
   g.rotation.y = p.yaw;
@@ -72,7 +72,7 @@ function startArch(track) {
   const m = new THREE.Mesh(mergeGeometries(post), lambert({ vertexColors: true, roughness: 0.55 }));
   m.castShadow = true;
   const tex = banner();
-  const mat = lambert({ map: tex, roughness: 0.6, emissive: '#ffffff', emissiveMap: tex, emissiveIntensity: 0.3 });
+  const mat = lambert({ map: tex, roughness: 0.6, emissive: '#ffffff', emissiveMap: tex, emissiveIntensity: night ? 1.1 : 0.3 });
   const b = new THREE.Mesh(new THREE.BoxGeometry(W * 2 - 2, 4.4, 0.7), [painted0, painted0, painted0, painted0, mat, mat]);
   b.position.y = 10.4;
   b.castShadow = true;
@@ -103,8 +103,8 @@ function arrowTexture() {
 
 export function createWorld(track, ground, things) {
   const g = new THREE.Group();
-  g.add(createLand(track, ground), farIsles(), startArch(track));
-  const { cull, group, buoys: bodies, boats, lighthouse } = createScenery(track, ground, things);
+  g.add(createLand(track, ground), farIsles(), startArch(track, ground.mood.night));
+  const { cull, group, buoys: bodies, boats, place, lighthouse } = createScenery(track, ground, things);
   g.add(group);
   const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), P = new THREE.Vector3(), E = new THREE.Euler(), ONE = new THREE.Vector3(1, 1, 1);
 
@@ -124,7 +124,7 @@ export function createWorld(track, ground, things) {
     const p = track.at(s, l);
     if (Math.abs(track.distance(p.x, p.z) - WALL) < 2 && track.ground(p.x + (p.x - track.at(s).x) * 0.3, p.z + (p.z - track.at(s).z) * 0.3) < -1.5) line.push(p);
   }
-  const floats = new THREE.InstancedMesh(tint(new THREE.CapsuleGeometry(0.3, 0.5, 5, 12).rotateX(Math.PI / 2), '#ff7a2f'), lambert({ vertexColors: true, roughness: 0.4 }), Math.max(1, line.length));
+  const floats = new THREE.InstancedMesh(tint(new THREE.CapsuleGeometry(0.3, 0.5, 5, 12).rotateX(Math.PI / 2), '#ff7a2f'), lambert({ vertexColors: true, roughness: 0.4, ...(ground.mood.night && { emissive: '#ff6a1f', emissiveIntensity: 0.12 }) }), Math.max(1, line.length));
   floats.frustumCulled = false;
   g.add(floats);
 
@@ -132,7 +132,8 @@ export function createWorld(track, ground, things) {
   const float_ = track.buoys.map(() => ({ y: 0, v: 0, a: 0, b: 0, va: 0, vb: 0 }));
   let last = null;
   return {
-    group: g, lighthouse, cull,
+    group: g, lighthouse, place, cull,
+    buoyY: (i) => float_[i].y,
     update(t, nextGate, height) {
       const n = track.buoys.length, dt = last === null ? 0 : Math.min(0.05, Math.max(0, t - last));
       const fresh = last === null || t < last;

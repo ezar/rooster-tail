@@ -12,10 +12,10 @@ import { bytes, image } from './models.js';
 import { placement } from './placement.js';
 import { sunOf } from './sky.js';
 
-// Tipos de superficie: 0 color fijo · 1 tinte · 2 luz encendida · 3 fachada · 4 teja · 5 piedra · 6 postigo · 7 segundo color · 8 hoja · 9 flor · 10 piedra seca
+// Tipos de superficie: 0 color fijo · 1 tinte · 2 luz encendida · 3 fachada · 4 teja · 5 piedra · 6 postigo · 7 segundo color · 8 hoja · 9 flor · 10 piedra seca · 11 ventana
 const FINISH = {
   wall: ['#ffffff', 0.92, 3], trim: ['#d9c4a6', 0.9, 0], tile: ['#b1502f', 0.85, 4], shutter: ['#2f6f7a', 0.6, 6], wood: ['#6d4a30', 0.8, 0],
-  glass: ['#1a222b', 0.08, 0], glow: ['#ffb868', 0.5, 2], iron: ['#1c1c20', 0.45, 0], bark: ['#6a4a38', 0.95, 0], leaf: ['#ffffff', 0.85, 8], leaf_dry: ['#d8c27a', 0.9, 8],
+  glass: ['#1a222b', 0.08, 11], glow: ['#ffb868', 0.5, 2], iron: ['#1c1c20', 0.45, 0], bark: ['#6a4a38', 0.95, 0], leaf: ['#ffffff', 0.85, 8], leaf_dry: ['#d8c27a', 0.9, 8],
   leaf_dark: ['#93a878', 0.9, 8], leaf_grey: ['#d9dcc4', 0.9, 8], petal: ['#d8327e', 0.8, 9], straw: ['#b39a55', 0.9, 0], dry: ['#a39884', 0.92, 10],
   stone: ['#a5674a', 0.9, 5], red: ['#c33a26', 0.5, 0], white: ['#f3ebdd', 0.6, 0], black: ['#17171a', 0.6, 0], tint: ['#ffffff', 0.45, 1], tint2: ['#fff4e4', 0.5, 7],
   sail: ['#fbecd6', 0.8, 0], planks: ['#8c6b4b', 0.85, 0], rubber_b: ['#17171a', 0.7, 0],
@@ -95,6 +95,7 @@ function material(ground, things, leafy) {
       // Contraluz: el sol atraviesa las acículas
       const through = N.dot(vec3(SUN.x, SUN.y, SUN.z)).negate().mul(0.35).add(0.4).clamp(0, 1);
       gGlow.assign(select(leaf, own.mul(vec3(...mood.leaf)).mul(through).mul(vis.x), vec3(0)));
+      if (ground.lampAt) gGlow.addAssign(own.mul(ground.lampAt(P.xz)).mul(smoothstep(9, 1, positionGeometry.y)).mul(0.6));
       gN.assign(ground.toView(N));
     } else {
       occ.assign(texture(things.ao, uv()).r);
@@ -124,6 +125,16 @@ function material(ground, things, leafy) {
         gRough.mulAssign(smoothstep(8, 50, positionView.z.negate()).mul(0.3).add(0.7)); // de cerca brilla; de lejos parpadearía
       }
       gGlow.assign(select(is(2), base.mul(mood.lamps), vec3(0)));
+      if (ground.lampAt) {
+        // De noche, unas ventanas tienen luz y otras no: se decide por casa, planta y fachada
+        const G2 = normalGeometry, face = select(G2.x.abs().greaterThan(G2.z.abs()), G2.x.sign().add(3), G2.z.sign()), bay = select(G2.x.abs().greaterThan(G2.z.abs()), positionGeometry.z, positionGeometry.x).div(1.9).floor();
+        const dice = fract(inst.w.mul(91.7).add(floor(y.div(2.7)).mul(12.99)).add(face.mul(7.13)).add(bay.mul(3.71)).sin().mul(437.5)).toVar();
+        const room = mix(vec3(1, 0.5, 0.17), vec3(1, 0.72, 0.42), fract(dice.mul(9.7))).mul(dice.mul(2.2).add(0.7));
+        gGlow.assign(select(is(11).and(dice.greaterThan(0.52)), room, gGlow));
+        // Lo que sube de las farolas por las fachadas
+        const reach = smoothstep(10, 0.5, y).mul(N.y.abs().mul(-0.55).add(1));
+        gGlow.addAssign(col.mul(ground.lampAt(P.xz.add(N.xz.mul(1.6)))).mul(reach).mul(0.75));
+      }
       gN.assign(ground.toView(ground.bump(N, select(stone, rock.mul(0.16).add(fine.mul(0.06)), select(is(3), fine.mul(0.02), select(dry, fine.mul(0.05).sub(joint.mul(0.05)), float(0)))))));
     }
     gOcc.assign(occ.mul(mix(vis.z, float(1), smoothstep(0, 5, positionGeometry.y))));
@@ -187,7 +198,7 @@ export function createScenery(track, ground, things) {
 
   const small = [];
   for (const [id, all] of Object.entries(place)) {
-    if (id === 'sailboat' || !all.length) continue;
+    if (id === 'sailboat' || id === 'lamp' || !all.length) continue;
     const list = ground.light && /^(bush|shrub|tuft)/.test(id) ? all.filter((_, i) => i % 2) : all;
     // Por parcelas: así se descarta lo que no se ve
     const cells = new Map(), far = REACH[id.replace(/\d/, '')], size = far ? 160 : 210;
@@ -208,5 +219,5 @@ export function createScenery(track, ground, things) {
   const cull = (eye) => {
     for (const { m, far, c } of small) m.visible = Math.hypot(c.x - eye.x, c.z - eye.z) < far + 60;
   };
-  return { cull, group, buoys, boats, lighthouse: place.lighthouse[0] };
+  return { cull, group, buoys, boats, place, lighthouse: place.lighthouse[0] };
 }

@@ -26,14 +26,14 @@ function createRain(n, wind) {
   return { mesh, t, eye };
 }
 
-/** Haz del faro: dos conos de luz que barren la lluvia. */
-function createBeam(o) {
+/** Haz del faro: dos conos de luz que barren la lluvia o la bruma. */
+export function createBeam(o, power = 1) {
   const g = new THREE.Group();
   g.position.set(o.x, o.y + 19.6 * o.s, o.z);
   const m = new THREE.MeshBasicNodeMaterial(GLOW), v = uv();
   // Se apaga hacia los bordes y con la distancia: es luz en la lluvia, no un sólido
   const face = normalWorldGeometry.dot(normalize(cameraPosition.sub(positionWorld))).abs();
-  m.colorNode = vec4(vec3(1, 0.86, 0.6).mul(v.y.pow(3).mul(face.pow(1.8)).mul(0.34)), 1);
+  m.colorNode = vec4(vec3(1, 0.86, 0.6).mul(v.y.pow(3).mul(face.pow(1.8)).mul(0.34 * power)), 1);
   for (const k of [0, 1]) {
     const cone = new THREE.CylinderGeometry(0.5, 13, 230, 24, 1, true).translate(0, -115, 0).rotateX(k ? Math.PI / 2 : -Math.PI / 2);
     g.add(new THREE.Mesh(cone, m));

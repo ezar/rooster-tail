@@ -54,6 +54,26 @@ function gale(x, y, z, S) {
   return c;
 }
 
+/** Noche de luna: añil profundo, halo de luna, nubes finas plateadas y el resplandor del pueblo en el horizonte. Las estrellas van aparte (gfx/sky.js). */
+function moonlit(x, y, z, S) {
+  const up = Math.abs(y), mu = clamp(x * S.x + up * S.y + z * S.z, -1, 1), m = Math.max(mu, 0);
+  let c = mix([0.052, 0.082, 0.135], [0.012, 0.024, 0.06], smoothstep(0, 0.42, up));
+  const halo = Math.pow(m, 700) * 1.1 + Math.pow(m, 60) * 0.16 + Math.pow(m, 6) * 0.05;
+  c = [c[0] + halo * 0.72, c[1] + halo * 0.86, c[2] + halo];
+  // Luz del pueblo en la bruma, por el sur y el este
+  const az = clamp((x * 0.45 + z * 0.89) / Math.max(Math.hypot(x, z), 1e-3), 0, 1), town = Math.pow(az, 1.6) * smoothstep(0.3, 0, up);
+  c = [c[0] + town * 0.085, c[1] + town * 0.05, c[2] + town * 0.022];
+  if (y > 0.015) {
+    const k = 1 / (y + 0.12), px = x * k, pz = z * k, warp = fbm(px * 0.4 + 31, pz * 0.4 + 5, 3);
+    const n = fbm(px * 0.34 + warp * 1.5 + 2, pz * 0.8 + warp + 19, 6);
+    const cover = smoothstep(0.5, 0.76, n) * smoothstep(0.015, 0.14, y) * 0.8;
+    const near = Math.pow(m, 5), lit = mix([0.05, 0.068, 0.105], [0.27, 0.33, 0.43], near), shade = mix([0.022, 0.032, 0.06], [0.075, 0.1, 0.15], near);
+    c = mix(c, mix(lit, shade, smoothstep(0.58, 0.84, n)), cover);
+  }
+  if (y < 0) c = mix(c, [0.006, 0.014, 0.026], smoothstep(0, 0.35, -y));
+  return c;
+}
+
 /** Luz y color de cada circuito. Sin Three.js: tools/ y Blender leen de aquí el mismo sol. */
 export const MOODS = {
   cala: {
@@ -75,5 +95,15 @@ export const MOODS = {
       foamSun: [0.5, 0.51, 0.45], foamAmb: [0.34, 0.39, 0.42], air: [0.03, 0.1, 0.085], caps: [1.0, 2.7, 0.8], streaks: 1, rough: 2.1, gusts: [0.55, 1.05], sun: 1.6,
     },
     rain: 1,
+  },
+  luna: {
+    sun: [-0.9, 0.33, -0.44], sky: moonlit, disc: 0, exposure: 1.3, env: 1.7, fog: 0.0006,
+    key: ['#a9c4ff', 0.95], fill: ['#8fa9e0', 0.42], bounce: ['#5f78ad', '#3a3034', 0.3], rays: [0.3, 0.36, 0.46], lamps: 7, soak: 0, clouds: 0,
+    leaf: [0.12, 0.17, 0.2], spray: [[0.055, 0.075, 0.115], [0.26, 0.33, 0.45]],
+    water: {
+      deep: [0.0015, 0.007, 0.014], shallow: [0.004, 0.024, 0.032], sss: [0.004, 0.035, 0.042], glint: [0.6, 0.75, 1], bedAmb: [0.04, 0.055, 0.08], bedSun: [0.05, 0.065, 0.09], caustic: [0.03, 0.04, 0.05],
+      foamSun: [0.22, 0.28, 0.38], foamAmb: [0.042, 0.058, 0.09], air: [0.003, 0.02, 0.026], caps: [0.75, 1.5, 0.35], streaks: 0, rough: 0.72, gusts: [0.3, 1.2], sun: 0.62,
+    },
+    rain: 0, night: 1, lamp: [1.5, 0.82, 0.36], // color de las farolas; dónde llega su luz está horneado en luz-luna.webp (canal azul)
   },
 };

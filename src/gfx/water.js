@@ -1,7 +1,7 @@
 import * as THREE from 'three/webgpu';
 import {
-  Fn, cameraPosition, cameraProjectionMatrix, cameraViewMatrix, equirectUV, float, mix, normalize, positionGeometry, positionWorld, reflect,
-  smoothstep, texture, uniform, vec2, vec3, vec4,
+  Fn, Loop, cameraPosition, cameraProjectionMatrix, cameraViewMatrix, equirectUV, float, mix, normalize, positionGeometry, positionWorld, reflect,
+  smoothstep, texture, uniform, uniformArray, vec2, vec3, vec4,
 } from 'three/tsl';
 import { SHARP } from '../sim/waves.js';
 import { WAKE_CELL, WAKE_N } from '../sim/wake.js';
@@ -132,6 +132,9 @@ export function createWater(track, skyTex, reflTex, land, flash) {
   wakeTex.wrapS = wakeTex.wrapT = THREE.RepeatWrapping;
   wakeTex.magFilter = wakeTex.minFilter = THREE.LinearFilter;
   wakeTex.needsUpdate = true;
+  // De noche: balizas (x, z, potencia, 1 roja / 0 ámbar) y foco de la moto (posición y rumbo)
+  const night = land.mood.night ? { lights: track.buoys.map((b) => new THREE.Vector4(b.x, b.z, 1, 0)), head: uniform(new THREE.Vector4(0, 0, 0, 1)), headOn: uniform(0) } : null;
+  const beacons = night && uniformArray(night.lights, 'vec4');
   const ripple = rippleTexture(), shore = shoreTexture(track);
 
   const mask = (p) => {
@@ -223,6 +226,12 @@ export function createWater(track, skyTex, reflTex, land, flash) {
     const at = hit.xy.div(hit.w.max(0.01)).mul(vec2(-0.5, -0.5)).add(0.5).clamp(0.004, 0.996).toVar();
     const blur = rough.mul(REACH * 0.6).div(dist.add(REACH)).mul(reflSize.y).max(1).log2();
     const pl = texture(reflTex, at).level(blur).toVar();
+    if (night) {
+      // Las olas estiran cada luz hacia la cámara: varias lecturas a lo largo de la vertical
+      const span = float(0.055).mul(smoothstep(4, 60, dist)).add(0.006), jag = texture(ripple, p.div(3.7).add(time.mul(0.05))).x.mul(0.3);
+      for (const [o, w] of [[-1, 0.5], [-0.45, 0.85], [0.5, 0.85], [1.15, 0.5], [2, 0.28]]) pl.addAssign(texture(reflTex, at.add(vec2(jag.mul(0.004), span.mul(jag.add(o)))).clamp(0.004, 0.996)).level(blur.add(0.5)).mul(w));
+      pl.divAssign(3.98);
+    }
     const refl = mix(sky, pl.rgb.div(pl.a.max(0.001)), pl.a.clamp(0, 1).mul(useRefl));
     const nv = Ns.dot(V).max(0.0).toVar();
     const fres = nv.oneMinus().pow(rough.mul(-2.69).exp().mul(5)).div(rough.pow(1.5).mul(11).add(1)).mul(0.98).add(0.02).mul(0.92);
@@ -279,6 +288,21 @@ export function createWater(track, skyTex, reflTex, land, flash) {
     const pits = mix(float(1), f3.mul(0.75).add(f1.mul(0.35)).add(0.2).min(1.15), close.mul(0.8).add(0.2));
     const lit = Nf.dot(uniform(SUN)).max(0).mul(V3(W.foamSun)).mul(sunny).add(f1.mul(0.12)).add(V3(W.foamAmb).mul(flash.add(1)));
     col.assign(mix(col, lit.mul(0.95).mul(pits), foam.mul(lace.mul(0.35).add(0.66)).min(0.94)));
+    if (night) {
+      // Luz que cae sobre el agua: farolas del muelle, balizas y foco. La espuma la devuelve casi toda; el agua lisa, muy poca
+      const glow = land.lampAt(p).toVar();
+      Loop(night.lights.length, ({ i }) => {
+        const b = beacons.element(i), q = p.sub(b.xy).length().div(13).oneMinus().max(0);
+        glow.addAssign(mix(vec3(1, 0.5, 0.05), vec3(1, 0.09, 0.04), b.w).mul(q.mul(q).mul(q).mul(b.z).mul(1.6)));
+      });
+      const ray = p.sub(night.head.xy).toVar(), ahead = ray.dot(night.head.zw).toVar(), aside = ray.x.mul(night.head.w).sub(ray.y.mul(night.head.z)).abs();
+      const cone = smoothstep(0.42, 0.1, aside.div(ahead.max(0.5))).mul(smoothstep(1.2, 5, ahead)).mul(ahead.mul(-0.055).exp()).mul(night.headOn).toVar();
+      const facing = N.xz.dot(night.head.zw).mul(-2.6).add(0.55).clamp(0.05, 1.6); // las caras que miran al foco
+      const beam = vec3(0.75, 0.88, 1).mul(cone.mul(facing)).toVar();
+      glow.addAssign(beam.mul(0.5));
+      col.addAssign(beam.mul(vec3(0.1, 0.19, 0.2)).mul(foam.oneMinus()));
+      col.addAssign(glow.mul(foam.mul(lace.mul(0.4).add(0.6)).mul(0.8).add(vec3(0.045, 0.085, 0.09).mul(foam.oneMinus()))));
+    }
     // Agua aireada bajo la estela
     col.addAssign(V3(W.air).mul(wakeFoam.sqrt().mul(1.5).mul(foam.mul(-0.7).add(1))));
 
@@ -292,7 +316,7 @@ export function createWater(track, skyTex, reflTex, land, flash) {
   mesh.frustumCulled = false;
 
   return {
-    mesh, useRefl, reflSize,
+    mesh, useRefl, reflSize, night,
     update(t, x, z, wake) {
       time.value = t;
       center.value.set(Math.round(x * 2) / 2, Math.round(z * 2) / 2);

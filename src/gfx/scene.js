@@ -12,6 +12,7 @@ import { loadGround } from './ground.js';
 import { loadModels } from './models.js';
 import { loadThings } from './scenery.js';
 import { CHURN, DROPS, MIST, SHEET, Spray } from './spray.js';
+import { createNight } from './night.js';
 import { createStorm } from './storm.js';
 
 export const LIVERY = {
@@ -83,7 +84,9 @@ export async function createScene(canvas, first, { forceWebGL = false, light = f
       storm.group.traverse((o) => o.layers.set(MIRROR_LAYER));
       scene.add(storm.group);
     }
-    return { mood, dir, scene, dome, water, world, spray, sun, bounce, flash, storm, sunAt: ground.sunAt, shadeAt: ground.shadeAt };
+    const night = mood.night ? createNight({ place: world.place, track, lighthouse: world.lighthouse, calm }) : null;
+    if (night) scene.add(night.group);
+    return { night, lampAt: ground.lampAt, mood, dir, scene, dome, water, world, spray, sun, bounce, flash, storm, sunAt: ground.sunAt, shadeAt: ground.shadeAt };
   }
 
   const stages = new Map();
@@ -102,6 +105,7 @@ export async function createScene(canvas, first, { forceWebGL = false, light = f
     if (race) clearRace();
     stage = next;
     models.sunAt = stage.sunAt;
+    models.lampAt = stage.lampAt;
     scenePass.scene = stage.scene;
     renderer.toneMappingExposure = stage.mood.exposure;
     lens.setMood(stage.mood, stage.dir);
@@ -328,10 +332,12 @@ export async function createScene(canvas, first, { forceWebGL = false, light = f
   }
 
   const st = { x: 0, y: 0, z: 0, yaw: 0, pitch: 0, roll: 0 };
+  const lights = Array.from({ length: 6 }, () => ({ x: 0, y: 0, z: 0, yaw: 0, pitch: 0, lit: true })); // la propia, primero
   function frame(alpha, dt) {
     const { sun, dome, water, world, spray, storm } = stage;
     const t = lerp(race.prevTime, race.time, alpha);
     let mine;
+    let other = 1;
     race.racers.forEach((r, i) => {
       const s = r.ski, p = r.prev, v = visuals[i];
       for (const k in st) st[k] = lerp(p[k], s[k], alpha);
@@ -349,6 +355,7 @@ export async function createScene(canvas, first, { forceWebGL = false, light = f
       updateRider(r, v, st, dt, alpha);
       if (dt > 0) emitSpray(r, st, dt);
       if (r.isPlayer) mine = { ...st, s };
+      if (stage.night) Object.assign(lights[r.isPlayer ? 0 : other++], st, { y: st.y - v.sink, lit: !(s.crashed > 0) });
     });
     if (dt > 0) {
       spray.eye.value.set(race.player.ski.vx, 0, race.player.ski.vz);
@@ -362,6 +369,7 @@ export async function createScene(canvas, first, { forceWebGL = false, light = f
     water.update(t, camera.position.x, camera.position.z, race.wake);
     world.cull(camera.position);
     world.update(t, race.phase === 'finished' || S.mode === 'menu' ? -1 : race.player.gate, race.world.height);
+    stage.night?.update(dt, t, { gate: race.phase === 'finished' || S.mode === 'menu' ? -1 : race.player.gate, buoyY: world.buoyY, skis: lights, water: water.night, showHead: S.mode !== 'menu' });
     if (storm) {
       storm.update(dt, t, camera);
       stage.bounce.intensity = stage.mood.bounce[2] + stage.flash.value * 3;
