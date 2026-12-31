@@ -1,9 +1,9 @@
 import { Pilot } from './ai.js';
 import { MODELS, Ski } from './ski.js';
 import { HALF_WIDTH, Track, WALL } from './track.js';
-import { rng, clamp } from './util.js';
+import { rng, clamp, smoothstep } from './util.js';
 import { Wake } from './wake.js';
-import { waveHeight } from './waves.js';
+import { waveFlow, waveHeight } from './waves.js';
 
 export const DT = 1 / 120;
 export const LAPS = 2;
@@ -16,7 +16,8 @@ export class Race {
   constructor({ model = 'equilibrada', seed = 7, autopilot = false, track = new Track() } = {}) {
     const rand = rng(seed);
     this.track = track;
-    this.wake = new Wake();
+    // Costa para las estelas: solo se mira el terreno más allá del límite navegable
+    this.wake = new Wake((x, z) => (track.distance(x, z) < WALL - 4 ? 0 : smoothstep(-1.6, 0.15, track.ground(x, z))));
     this.events = [];
     this.time = 0; // reloj del agua
     this.clock = -COUNTDOWN; // reloj de carrera
@@ -41,6 +42,7 @@ export class Race {
     this.wake.reset(this.player.ski.x, this.player.ski.z);
     this.world = {
       height: (x, z) => waveHeight(x, z, this.time) + this.wake.height(x, z),
+      flow: (x, z, out) => waveFlow(x, z, this.time, out),
       emit: (type, ski, data) => this.emit(type, this.racers.find((r) => r.ski === ski), data),
     };
     this.racers.forEach((r) => (r.ski.y = this.world.height(r.ski.x, r.ski.z)));
@@ -49,6 +51,11 @@ export class Race {
   }
 
   emit(type, racer, data) {
+    if (racer && (type === 'land' || type === 'crash')) {
+      // La caída hunde el agua y lanza un anillo de olas
+      const s = racer.ski, k = Math.min(1, (data?.impact || 6) / 12);
+      this.wake.disturb(s.x, s.z, -4.2 * k, 0.9 * k, 2.4);
+    }
     this.events.push({ type, racer, ...data });
     if (this.events.length > 400) this.events.splice(0, 200);
   }
@@ -215,6 +222,10 @@ export class Race {
     const x = s.x - sy * 2.4, z = s.z - cy * 2.4;
     this.wake.disturb(x, z, -0.5 * f, 0.16 * f, 1.5);
     const turn = Math.abs(s.yawV) * 0.5;
+    // Por debajo del planeo el casco empuja agua por delante; planeando apenas toca la proa
+    const plow = f * (1 - Math.min(1, s.speed / 13));
+    if (plow > 0.02) this.wake.disturb(s.x + sy * 1.5, s.z + cy * 1.5, 0.5 * plow, 0.03 * plow, 1.3);
+    if (s.dig > 0.1) this.wake.disturb(s.x + sy * 1.6, s.z + cy * 1.6, -1.2 * s.dig, 0.5 * s.dig, 1.5);
     this.wake.disturb(x - cy * 1.6, z + sy * 1.6, (0.27 + turn * 0.2) * f, 0.05 * f, 1.3);
     this.wake.disturb(x + cy * 1.6, z - sy * 1.6, (0.27 + turn * 0.2) * f, 0.05 * f, 1.3);
   }

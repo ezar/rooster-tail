@@ -11,8 +11,11 @@ const VISC = 0.12;
 const mod = (a, n) => ((a % n) + n) % n;
 
 export class Wake {
-  constructor() {
+  /** shore(x, z) → 0 agua · 1 tierra; los valores intermedios frenan la onda (bajío). */
+  constructor(shore = null) {
     const n = WAKE_N;
+    this.shore = shore;
+    this.pass = new Float32Array(n * n).fill(1); // 1 agua libre … 0 tierra
     this.h = new Float32Array(n * n);
     this.v = new Float32Array(n * n);
     this.foam = new Float32Array(n * n);
@@ -26,16 +29,22 @@ export class Wake {
     this.foam.fill(0);
     this.ci = Math.round(x / WAKE_CELL) - WAKE_N / 2;
     this.cj = Math.round(z / WAKE_CELL) - WAKE_N / 2;
+    if (this.shore) for (let i = 0; i < WAKE_N; i++) this.#clearCol(this.ci + i, this.cj);
   }
 
-  #clearCol(i) {
-    i = mod(i, WAKE_N);
+  #coast(i, j) {
+    this.pass[mod(j, WAKE_N) * WAKE_N + mod(i, WAKE_N)] = 1 - this.shore(i * WAKE_CELL, j * WAKE_CELL);
+  }
+  #clearCol(wi, cj = null) {
+    if (this.shore && cj !== null) for (let j = 0; j < WAKE_N; j++) this.#coast(wi, cj + j);
+    const i = mod(wi, WAKE_N);
     for (let j = 0; j < WAKE_N; j++) {
       const k = j * WAKE_N + i;
       this.h[k] = this.v[k] = this.foam[k] = 0;
     }
   }
-  #clearRow(j) {
+  #clearRow(j, ci = null) {
+    if (this.shore && ci !== null) for (let i = 0; i < WAKE_N; i++) this.#coast(ci + i, j);
     const o = mod(j, WAKE_N) * WAKE_N;
     this.h.fill(0, o, o + WAKE_N);
     this.v.fill(0, o, o + WAKE_N);
@@ -46,10 +55,11 @@ export class Wake {
     const ni = Math.round(x / WAKE_CELL) - WAKE_N / 2;
     const nj = Math.round(z / WAKE_CELL) - WAKE_N / 2;
     if (Math.abs(ni - this.ci) >= WAKE_N || Math.abs(nj - this.cj) >= WAKE_N) return this.reset(x, z);
-    while (this.ci < ni) this.#clearCol(this.ci++);
-    while (this.ci > ni) this.#clearCol(--this.ci);
-    while (this.cj < nj) this.#clearRow(this.cj++);
-    while (this.cj > nj) this.#clearRow(--this.cj);
+    // La columna que sale por un lado entra por el otro: su costa es la del lado nuevo.
+    for (; this.ci < ni; this.ci++) this.#clearCol(this.ci + WAKE_N, this.cj);
+    while (this.ci > ni) this.#clearCol(--this.ci, this.cj);
+    for (; this.cj < nj; this.cj++) this.#clearRow(this.cj + WAKE_N, this.ci);
+    while (this.cj > nj) this.#clearRow(--this.cj, this.ci);
   }
 
   inside(x, z, margin = 3) {
@@ -74,7 +84,7 @@ export class Wake {
   }
 
   step(dt) {
-    const n = WAKE_N, { h, v, foam } = this;
+    const n = WAKE_N, { h, v, foam, pass } = this;
     const c = ((SPEED * SPEED) / (WAKE_CELL * WAKE_CELL)) * dt;
     const damp = Math.exp(-DAMP * dt), fd = Math.exp(-0.2 * dt);
     // Los bordes de la matriz se tratan aparte: el bucle interior queda sin saltos.
@@ -97,10 +107,20 @@ export class Wake {
       let l = v[o + n - 1];
       for (let i = 0; i < n; i++) {
         const k = o + i;
+        const w = pass[k];
         l = v[k] * q2 + q * (v[u + i] + l);
+        if (w < 1) { // en el bajío la onda pierde energía y rompe; en tierra no hay agua
+          if (w <= 0) {
+            v[k] = h[k] = foam[k] = l = 0;
+            continue;
+          }
+          l *= 1 - (1 - w) * 0.06;
+          foam[k] = Math.min(1, foam[k] + Math.max(0, Math.abs(l) - 0.12) * (1 - w) * 0.25);
+        }
         v[k] = l;
         h[k] += l * dt;
-        foam[k] *= fd;
+        // La espuma se deshace y se extiende un poco hacia las celdas vecinas
+        foam[k] = (foam[k] * 0.985 + (foam[u + i] + foam[i ? k - 1 : k]) * 0.0075) * fd;
       }
     }
     // Costura de la ventana toroidal: evita que las ondas reaparezcan por el lado opuesto.

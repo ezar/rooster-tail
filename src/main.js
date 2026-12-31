@@ -4,6 +4,9 @@ import '@fontsource/barlow-condensed/latin-600-italic.css';
 import '@fontsource/barlow-condensed/latin-700.css';
 import '@fontsource/barlow-condensed/latin-700-italic.css';
 import './style.css';
+import agil from '../assets/foto-agil.webp?inline';
+import equilibrada from '../assets/foto-equilibrada.webp?inline';
+import rapida from '../assets/foto-rapida.webp?inline';
 import { Audio } from './audio.js';
 import { createScene } from './gfx/scene.js';
 import { Hud } from './hud.js';
@@ -17,6 +20,7 @@ import { bindTouch } from './touch.js';
 
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
+const PHOTO = { agil, equilibrada, rapida };
 const IDLE = { throttle: 0, brake: 0, steer: 0, turbo: false, lean: false, pitchIn: 0 };
 
 // Si WebGPU se cae en este equipo, se recarga una vez en WebGL 2.
@@ -35,7 +39,7 @@ async function boot() {
   const track = new Track(), records = new Records(), input = new Input(), audio = new Audio(), hud = new Hud(track), loop = new FixedLoop();
   let gfx;
   try {
-    gfx = await createScene($('view'), track, { forceWebGL: params.has('webgl') || session((s) => s.getItem(SAFE)) === '1' });
+    gfx = await createScene($('view'), track, { light: matchMedia('(pointer: coarse)').matches, forceWebGL: params.has('webgl') || session((s) => s.getItem(SAFE)) === '1' });
     if (gfx.backend === 'WebGPU') {
       gfx.renderer.onDeviceLost = () => {
         if (session((s) => (s.setItem(SAFE, '1'), true))) location.reload();
@@ -108,7 +112,7 @@ async function boot() {
     const b = document.createElement('button');
     b.dataset.id = m.id;
     b.setAttribute('role', 'radio');
-    b.innerHTML = `<b>${m.name}</b>${m.kind}`;
+    b.innerHTML = `<img src="${PHOTO[m.id]}" alt=""><b>${m.name}</b>${m.kind}`;
     b.onclick = () => pick(m.id);
     $('skis').append(b);
   }

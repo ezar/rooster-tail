@@ -12,6 +12,8 @@ export const MODELS = {
 
 const G = 11.5;
 const FLOAT = 0.26; // calado: por encima de esto el casco ya no toca el agua
+const HUMP = 6.5; // velocidad de la joroba de planeo
+const W = { x: 0, z: 0 };
 const SKIM = 0.35; // margen de contacto en metros
 const TAU = Math.PI * 2;
 const C0 = 0.12;
@@ -27,7 +29,7 @@ export class Ski {
     Object.assign(this, {
       x, y, z, yaw, vx: 0, vy: 0, vz: 0, pitch: 0, roll: 0, yawV: 0, pitchV: 0, rollV: 0,
       boost: 0.25, boosting: false, wet: 1, jet: 1, airT: 0, preload: 0, lean: 0, steer: 0, throttle: 0,
-      crashed: 0, limp: 0, flip: 0, spin: 0, tricks: 0, trickName: '', prevH: null, slopePitch: 0, slopeRoll: 0, wakeJumped: false,
+      crashed: 0, limp: 0, flip: 0, spin: 0, tricks: 0, trickName: '', prevH: null, slopePitch: 0, slopeRoll: 0, wakeJumped: false, dig: 0,
     });
   }
 
@@ -80,6 +82,10 @@ export class Ski {
 
     let fv = this.vx * sy + this.vz * cy;
     let lv = this.vx * rx + this.vz * rz;
+    // El agua también se mueve: el casco roza contra ella, no contra el mundo
+    W.x = W.z = 0;
+    world.flow?.(this.x, this.z, W);
+    const wf = W.x * sy + W.z * cy, wl = W.x * rx + W.z * rz;
 
     const depth = h + Math.min(0.1, Math.abs(fv) * 0.004) - this.y;
     const buoy = clamp((depth + FLOAT) / FLOAT, 0, 1);
@@ -122,10 +128,16 @@ export class Ski {
     }
     const cd = (m.accel - C0 * vmax) / (vmax * vmax);
     const push = m.accel * this.throttle * (this.boosting ? 1.75 : 1) * this.jet;
-    const drag = wet * (cd * fv * Math.abs(fv) + C0 * fv + brake * clamp(fv * 1.2, -4, 11)) + 0.03 * fv * (1 - wet) + (alive ? 0 : 2 * fv * wet);
+    const rf = fv - wf, hump = Math.exp(-(((fv - HUMP) / 3.2) ** 2));
+    // Morro clavado: la proa por debajo de la superficie y apuntando hacia abajo
+    const bow = hF - (this.y + Math.sin(this.pitch) * 1.35), nose = clamp((this.slopePitch - this.pitch - 0.22) * 2.2, 0, 1);
+    const dig = alive && fv > 6 ? clamp((bow - 0.12) / 0.5, 0, 1) * nose : 0;
+    if (dig > 0.15 && this.dig <= 0.15) world.emit('dig', this, { power: dig * fv });
+    this.dig = dig;
+    const drag = wet * (cd * rf * Math.abs(rf) + C0 * rf + hump * 1.1 * this.throttle + brake * clamp(fv * 1.2, -4, 11) + dig * fv * 1.5) + 0.03 * fv * (1 - wet) + (alive ? 0 : 2 * fv * wet);
     fv += (push - drag) * dt;
-    const grip = m.grip * wet * (brake > 0.1 && fv > 9 ? 0.42 : 1) * (1 - this.lean * 0.25);
-    lv *= Math.exp(-grip * dt);
+    const grip = m.grip * wet * (brake > 0.1 && fv > 9 ? 0.42 : 1) * (1 - this.lean * 0.25) * (0.94 + 0.3 * clamp(Math.abs(this.roll) - 0.1, 0, 0.45)); // canteada, la quilla muerde más
+    lv = wl + (lv - wl) * Math.exp(-grip * dt);
     // La pendiente de la ola empuja: se surfea cuesta abajo y las estelas desvían.
     fv -= G * gF * 0.4 * wet * dt;
     lv -= G * clamp(gR, -0.6, 0.6) * 0.45 * wet * dt;
@@ -146,7 +158,7 @@ export class Ski {
     const air = wet < 0.02;
     if (!air && upright) {
       const kp = 55 * wet, cp = 9 * wet;
-      const tp = this.slopePitch + 0.05 + 0.05 * this.throttle * Math.max(0, 1 - fv / m.vmax) + this.lean * 0.16 - brake * 0.06 + (this.boosting ? 0.04 : 0);
+      const tp = this.slopePitch + 0.05 + 0.03 * this.throttle * Math.max(0, 1 - fv / m.vmax) + 0.13 * hump * this.throttle + this.lean * 0.16 - brake * 0.06 + (this.boosting ? 0.04 : 0);
       this.pitchV += (kp * wrapAngle(tp - this.pitch) - cp * this.pitchV) * dt;
       const tr = this.slopeRoll * 0.8 + clamp(-this.yawV * fv * 0.026, -0.62, 0.62) + this.steer * 0.12;
       this.rollV += (kp * wrapAngle(tr - this.roll) - cp * this.rollV) * dt;
