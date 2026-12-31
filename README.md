@@ -37,6 +37,8 @@ Motos y piloto se generan con scripts de Blender y se hornean a `assets/`. En `b
 hacerlo en el script y volver a hornear (Python 3.13 con `pip install bpy pillow scipy scikit-image fonttools brotli`):
 
     cd blender && python bake.py equilibrada   # agil | equilibrada | rapida | piloto
+    python detail.py piloto   # relieve fino: costuras, pliegues y juntas (también agil, equilibrada y rapida; siempre después de bake.py)
+    python spray.py   # las salpicaduras del chorro
 
 El escenario sigue el mismo camino. Si cambias el trazado, el relieve o la colocación (`src/gfx/placement.js`), hay que
 volver a hornear la luz, porque las sombras de la cala están calculadas de antemano:

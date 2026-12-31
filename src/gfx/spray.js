@@ -1,100 +1,97 @@
 import * as THREE from 'three/webgpu';
-import { Fn, instancedDynamicBufferAttribute, fract, uv, positionView, texture, vec2, vec4, vec3, mix } from 'three/tsl';
-import { rng } from '../sim/util.js';
+import { Fn, atan, cameraPosition, cameraViewMatrix, cameraWorldMatrix, float, floor, fract, instancedDynamicBufferAttribute, mix, normalize, positionView, select, texture, uniform, uv, varying, vec2, vec3, vec4 } from 'three/tsl';
+import { sunOf } from './sky.js';
 
-const N = 6000;
+/** Fila del dibujo (blender/spray.py) y comportamiento de cada tipo de agua levantada. */
+export const DROPS = 0, SHEET = 1, CHURN = 2, MIST = 3;
+const KIND = [ // rozamiento, gravedad, crecimiento y cuánto se estira con la velocidad
+  { drag: 0.55, g: 9.8, grow: 0.7, pull: 0.055 },
+  { drag: 0.9, g: 9.8, grow: 0.9, pull: 0.04 },
+  { drag: 1.6, g: 8.5, grow: 0.8, pull: 0.02 },
+  { drag: 2.4, g: 1.1, grow: 1.9, pull: 0 },
+];
 
-function puff() {
-  const n = 256, d = new Uint8Array(n * n * 4);
-  // Cuatro dibujos distintos: cordones de gotas finas sobre un velo de agua pulverizada
-  const cell = (seed) => {
-    const q = rng(seed), out = [];
-    for (let i = 0; i < 6; i++) out.push([0.5 + (q() - 0.5) * 0.42, 0.5 + (q() - 0.5) * 0.42, 0.1 + q() * 0.08, 0.07]);
-    for (let k = 0; k < 11; k++) {
-      const a = q() * 6.283, x = 0.5 + (q() - 0.5) * 0.3, y = 0.5 + (q() - 0.5) * 0.3, l = 0.12 + q() * 0.22;
-      for (let i = 0; i < 15; i++) {
-        const t = q(), w = (q() - 0.5) * 0.09;
-        out.push([x + Math.cos(a) * l * t - Math.sin(a) * w, y + Math.sin(a) * l * t + Math.cos(a) * w, 0.008 + q() ** 3 * 0.02, 1]);
-      }
-    }
-    return out;
-  };
-  const cells = [cell(3), cell(14), cell(25), cell(36)], h = n / 2;
-  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
-    const x = ((i % h) + 0.5) / h, y = ((j % h) + 0.5) / h, blobs = cells[(i < h ? 0 : 1) + (j < h ? 0 : 2)];
-    let a = 0;
-    for (const [bx, by, s, k] of blobs) a += Math.exp(-((x - bx) ** 2 + (y - by) ** 2) / (s * s)) * k;
-    const edge = Math.max(0, 1 - Math.hypot(x - 0.5, y - 0.5) * 2);
-    d.set([255, 255, 255, Math.min(255, a * Math.min(1, edge * 2.6) * 255)], (j * n + i) * 4);
-  }
-  const t = new THREE.DataTexture(d, n, n);
-  t.magFilter = THREE.LinearFilter;
-  t.minFilter = THREE.LinearMipmapLinearFilter;
-  t.generateMipmaps = true;
-  t.needsUpdate = true;
-  return t;
-}
-
-/** Salpicaduras: partículas balísticas en CPU dibujadas como sprites instanciados. */
+/** Agua en el aire: partículas balísticas en CPU con salpicaduras renderizadas en Blender, giradas hacia donde vuelan. */
 export class Spray {
-  constructor(mood) {
-    this.pos = new THREE.InstancedBufferAttribute(new Float32Array(N * 4), 4);
-    this.fx = new THREE.InstancedBufferAttribute(new Float32Array(N * 2), 2);
-    this.vel = new Float32Array(N * 3);
+  constructor(mood, atlas, light = false) {
+    const N = (this.N = light ? 1800 : 3600);
+    this.pos = new THREE.InstancedBufferAttribute(new Float32Array(N * 4), 4); // centro y tamaño
+    this.fx = new THREE.InstancedBufferAttribute(new Float32Array(N * 4), 4); // opacidad, azar, tipo, sombra
+    this.vel = new THREE.InstancedBufferAttribute(new Float32Array(N * 4), 4); // velocidad y altura del agua debajo (solo niebla)
     this.life = new Float32Array(N);
     this.max = new Float32Array(N).fill(1);
     this.size = new Float32Array(N);
     this.dens = new Float32Array(N);
     this.next = 0;
-    const p = instancedDynamicBufferAttribute(this.pos), f = instancedDynamicBufferAttribute(this.fx);
+    this.rate = light ? 0.55 : 1;
+    this.eye = uniform(new THREE.Vector3()); // velocidad de la cámara: el estirado es respecto a ella
+
+    const p = instancedDynamicBufferAttribute(this.pos), f = instancedDynamicBufferAttribute(this.fx), q = instancedDynamicBufferAttribute(this.vel);
     const m = new THREE.SpriteNodeMaterial({ transparent: true, depthWrite: false });
-    m.positionNode = p.xyz.add(vec3(0, p.w.mul(0.55), 0)); // apoyada en el agua, no cortada por ella
-    m.scaleNode = p.w;
-    m.rotationNode = f.y;
-    const cell = vec2(fract(f.y.mul(7.3)).mul(2).floor(), fract(f.y.mul(3.1)).mul(2).floor());
-    const map = texture(puff(), uv().mul(0.96).add(0.02).add(cell).mul(0.5));
-    m.colorNode = Fn(() => vec4(mix(vec3(...mood.spray[0]), vec3(...mood.spray[1]), uv().y), map.a.mul(f.x).mul(positionView.z.negate().smoothstep(1.2, 4.5))))();
+    const fly = cameraViewMatrix.mul(vec4(q.xyz.sub(this.eye), 0)).xyz, pace = fly.xy.length();
+    m.positionNode = p.xyz.add(vec3(0, p.w.mul(0.3), 0)); // apoyada en el agua, no cortada por ella
+    const pull = select(f.z.lessThan(0.5), KIND[0].pull, select(f.z.lessThan(1.5), KIND[1].pull, select(f.z.lessThan(2.5), KIND[2].pull, 0)));
+    const long = pace.mul(pull).clamp(0, 1.1);
+    m.scaleNode = vec2(p.w.mul(long.mul(-0.22).add(1)), p.w.mul(long.add(1)));
+    m.rotationNode = select(f.z.lessThan(2.5).and(pace.greaterThan(0.3)), atan(fly.x.negate(), fly.y), f.y.mul(6.283));
+
+    const seed = varying(f.y), alpha = varying(f.x), row = varying(f.z), shade = varying(f.w), sea = varying(q.w);
+    const facing = varying(normalize(p.xyz.sub(cameraPosition)).dot(uniform(sunOf(mood))));
+    m.colorNode = Fn(() => {
+      const flip = fract(seed.mul(17.7)).greaterThan(0.5), u = select(flip, uv().x.oneMinus(), uv().x);
+      const cell = vec2(floor(fract(seed.mul(7.31)).mul(3.999)), floor(row.add(0.5)));
+      const at = cell.add(vec2(u, uv().y.oneMinus()).mul(0.96).add(0.02)).div(4).toVar();
+      const tap = (k) => texture(atlas, vec2(at.x.add(k).div(3), at.y)).r;
+      // Las gotas dejan pasar la luz: contra el sol se encienden, a favor se ven blancas y con volumen
+      const toSun = facing.mul(0.5).add(0.5), beam = facing.max(0).pow(7).mul(1.5);
+      const lit = tap(0).mul(toSun.oneMinus().mul(0.85).add(0.25)).add(tap(1).mul(toSun.mul(0.75).add(beam)));
+      const sky = mix(float(0.62), float(1.05), uv().y).mul(tap(0).mul(0.5).add(0.72));
+      const col = vec3(...mood.spray[0]).mul(sky).add(vec3(...mood.spray[1]).mul(lit).mul(shade));
+      // La niebla se posa sobre el agua sin cortarse contra ella
+      const above = cameraWorldMatrix.mul(vec4(positionView, 1)).y.sub(sea), settle = select(row.greaterThan(2.5), above.smoothstep(0.02, 0.6), 1);
+      return vec4(col, tap(2).mul(alpha).mul(settle).mul(positionView.z.negate().smoothstep(1.1, 3.6)));
+    })();
     this.mesh = new THREE.Sprite(m);
     this.mesh.count = N;
     this.mesh.frustumCulled = false;
     this.mesh.renderOrder = 5;
   }
 
-  emit(x, y, z, vx, vy, vz, size, life, dens = 0.6) {
+  emit(kind, x, y, z, vx, vy, vz, size, life, dens = 0.8, shade = 1) {
     const i = this.next;
-    this.next = (i + 1) % N;
+    this.next = (i + 1) % this.N;
     this.pos.setXYZW(i, x, y, z, size * 0.5);
-    this.vel[i * 3] = vx;
-    this.vel[i * 3 + 1] = vy;
-    this.vel[i * 3 + 2] = vz;
+    this.vel.setXYZW(i, vx, vy, vz, y - 0.3);
+    this.fx.setXYZW(i, 0, Math.random(), kind, shade);
     this.size[i] = size;
     this.life[i] = this.max[i] = life;
     this.dens[i] = dens;
-    this.fx.setY(i, Math.random() * 6.28);
   }
 
   update(dt, height) {
-    const P = this.pos.array, V = this.vel, drag = Math.exp(-1.1 * dt);
-    for (let i = 0; i < N; i++) {
-      const k = i * 4, q = i * 3;
+    const P = this.pos.array, V = this.vel.array, F = this.fx.array;
+    const drag = KIND.map((k) => Math.exp(-k.drag * dt));
+    for (let i = 0; i < this.N; i++) {
+      const k = i * 4;
       if (this.life[i] <= 0) {
-        P[k + 3] = 0;
-        this.fx.array[i * 2] = 0;
+        P[k + 3] = F[k] = 0;
         continue;
       }
       this.life[i] -= dt;
-      V[q] *= drag;
-      V[q + 2] *= drag;
-      V[q + 1] = (V[q + 1] - 9.8 * dt) * Math.exp(-0.5 * dt);
-      P[k] += V[q] * dt;
-      P[k + 1] += V[q + 1] * dt;
-      P[k + 2] += V[q + 2] * dt;
+      const t = F[k + 2], K = KIND[t];
+      V[k] *= drag[t];
+      V[k + 2] *= drag[t];
+      V[k + 1] = (V[k + 1] - K.g * dt) * Math.exp(-0.4 * dt);
+      P[k] += V[k] * dt;
+      P[k + 1] += V[k + 1] * dt;
+      P[k + 2] += V[k + 2] * dt;
       const a = 1 - this.life[i] / this.max[i];
-      P[k + 3] = this.size[i] * (0.5 + 0.9 * a);
-      this.fx.array[i * 2] = this.dens[i] * Math.min(1, a * 12) * (1 - a) ** 1.4;
-      if (V[q + 1] < 0 && P[k + 1] < height(P[k], P[k + 2]) - 0.1) this.life[i] = 0;
+      P[k + 3] = this.size[i] * (0.45 + K.grow * Math.sqrt(a));
+      F[k] = this.dens[i] * Math.min(1, a * 14) * (1 - a) ** (t === MIST ? 1.6 : 0.9);
+      if (t === MIST) V[k + 3] = height(P[k], P[k + 2]);
+      else if (V[k + 1] < 0 && P[k + 1] < height(P[k], P[k + 2]) - 0.12) this.life[i] = 0;
     }
-    this.pos.needsUpdate = this.fx.needsUpdate = true;
+    this.pos.needsUpdate = this.fx.needsUpdate = this.vel.needsUpdate = true;
   }
 
   clear() {
