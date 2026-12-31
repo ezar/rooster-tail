@@ -37,7 +37,7 @@ export async function createScene(canvas, first, { forceWebGL = false, light = f
   const [models, things] = await Promise.all([loadModels(light), loadThings(light)]);
   const camera = new THREE.PerspectiveCamera(62, 1, 0.15, 6000);
   camera.layers.enable(MIRROR_LAYER);
-  const mirrorRT = new THREE.RenderTarget(16, 16, { type: THREE.HalfFloatType, samples: 4 });
+  const mirrorRT = new THREE.RenderTarget(16, 16, { type: THREE.HalfFloatType, samples: 4, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter });
   const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
   let onThunder = null;
 
@@ -106,6 +106,7 @@ export async function createScene(canvas, first, { forceWebGL = false, light = f
     renderer.toneMappingExposure = stage.mood.exposure;
     lens.setMood(stage.mood, stage.dir);
     stage.water.useRefl.value = S.quality > 0 ? 1 : 0;
+    stage.water.reflSize.value.set(mirrorRT.width, mirrorRT.height);
   }
   /** Cambia de circuito. La primera vez lo construye; después queda guardado. */
   async function setCourse(track) {
@@ -166,7 +167,9 @@ export async function createScene(canvas, first, { forceWebGL = false, light = f
     const pr = Math.min(devicePixelRatio, 2) * [0.6, 0.8, 1][S.quality] * (S.quality < 2 ? 1 : Math.min(1, 1600 / (w * Math.min(devicePixelRatio, 2)) + 0.25));
     renderer.setPixelRatio(pr);
     renderer.setSize(w, h, false);
-    mirrorRT.setSize(Math.max(2, Math.round(w * pr * 0.5)), Math.max(2, Math.round(h * pr * 0.5)));
+    const half = pr * (S.quality > 1 ? 0.65 : 0.5);
+    mirrorRT.setSize(Math.max(2, Math.round(w * half)), Math.max(2, Math.round(h * half)));
+    stage.water.reflSize.value.set(mirrorRT.width, mirrorRT.height);
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
   }

@@ -1,6 +1,6 @@
 import * as THREE from 'three/webgpu';
 import {
-  Fn, cameraPosition, equirectUV, float, mix, normalize, positionGeometry, positionWorld, reflect, screenUV,
+  Fn, cameraPosition, cameraProjectionMatrix, cameraViewMatrix, equirectUV, float, mix, normalize, positionGeometry, positionWorld, reflect,
   smoothstep, texture, uniform, vec2, vec3, vec4,
 } from 'three/tsl';
 import { SHARP } from '../sim/waves.js';
@@ -34,34 +34,73 @@ function warpedGrid() {
   return g;
 }
 
-/** Rizado fino: pendientes periódicas (RG) y un ruido de espuma (B). */
-function detailTexture(n = 256) {
-  const r = rng(5), sx = new Float32Array(n * n), sz = new Float32Array(n * n), nz = new Float32Array(n * n);
-  const add = (kx, kz, a, ph, foam) => {
-    for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
-      const p = ((kx * i + kz * j) / n) * 2 * Math.PI + ph, c = Math.cos(p) * a, k = j * n + i;
-      if (foam) nz[k] += c;
-      else (sx[k] += c * kx), (sz[k] += c * kz);
+/** Transformada inversa de Fourier 2D en el sitio (n potencia de 2). */
+function ifft2(re, im, n) {
+  const line = (o, st) => {
+    for (let i = 1, j = 0; i < n; i++) {
+      let b = n >> 1;
+      for (; j & b; b >>= 1) j ^= b;
+      j ^= b;
+      if (i < j) for (const a of [re, im]) [a[o + i * st], a[o + j * st]] = [a[o + j * st], a[o + i * st]];
+    }
+    for (let len = 2; len <= n; len <<= 1) for (let k = 0; k < len / 2; k++) {
+      const c = Math.cos((2 * Math.PI * k) / len), s = Math.sin((2 * Math.PI * k) / len);
+      for (let i = k; i < n; i += len) {
+        const a = o + i * st, b = a + (len / 2) * st, x = re[b] * c - im[b] * s, y = re[b] * s + im[b] * c;
+        re[b] = re[a] - x;
+        im[b] = im[a] - y;
+        re[a] += x;
+        im[a] += y;
+      }
     }
   };
-  for (let q = 0; q < 42; q++) {
-    const k = 2 + r() ** 1.6 * 22, a = r() * 6.283;
-    add(Math.round(Math.cos(a) * k), Math.round(Math.sin(a) * k), 0.32 / k ** 1.35, r() * 6.283, false);
-  }
-  for (let q = 0; q < 46; q++) {
-    const k = 2 + r() * 26, a = r() * 6.283;
-    add(Math.round(Math.cos(a) * k), Math.round(Math.sin(a) * k), 1 / k ** 0.55, r() * 6.283, true);
-  }
-  let m = 0;
-  for (const v of nz) m += v * v;
-  m = Math.sqrt(m / nz.length);
-  const data = new Uint16Array(n * n * 4);
-  for (let k = 0; k < n * n; k++) {
-    data[k * 4] = half(sx[k]);
-    data[k * 4 + 1] = half(sz[k]);
-    // Crestas finas (|ruido| pequeño) = filamentos de espuma.
-    data[k * 4 + 2] = half(Math.max(0, 1 - Math.abs(nz[k] / m) * 0.9));
-    data[k * 4 + 3] = 15360;
+  for (let k = 0; k < n; k++) line(k * n, 1);
+  for (let k = 0; k < n; k++) line(k, n);
+}
+
+/**
+ * Rizado de viento: azulejo de mar con espectro direccional (el viento sopla hacia +x), pendiente media cuadrática 1.
+ * RG = pendiente, B = pendiente². Al alejarse, los mipmaps promedian ambas y su diferencia dice cuánta rugosidad se ha perdido.
+ */
+function rippleTexture(n = 256) {
+  const r = rng(5), N = n * n, gauss = () => Math.sqrt(-2 * Math.log(1 - r())) * Math.cos(6.283 * r());
+  // Alturas complejas al azar; la parte real de cada transformada es un campo coherente con las demás
+  const hr = new Float32Array(N), hi = new Float32Array(N);
+  const each = (f) => {
+    for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) f(i < n / 2 ? i : i - n, j < n / 2 ? j : j - n, j * n + i);
+  };
+  each((kx, kz, q) => {
+    const k = Math.hypot(kx, kz);
+    if (k < 2.5 || k > 70) return;
+    const c = kx / k, amp = ((0.12 + (c > 0 ? 1 : 0.12) * c * c) * Math.exp(-((k / 46) ** 2))) / k ** 2.05;
+    hr[q] = gauss() * amp;
+    hi[q] = gauss() * amp;
+  });
+  const field = (w) => { // multiplica por i·w(k) y transforma
+    const re = new Float32Array(N), im = new Float32Array(N);
+    each((kx, kz, q) => {
+      const f = w(kx, kz);
+      re[q] = -hi[q] * f;
+      im[q] = hr[q] * f;
+    });
+    ifft2(re, im, n);
+    return re;
+  };
+  const sx = field((x) => x), sz = field((x, z) => z);
+  const ox = field((x, z) => -x / (Math.hypot(x, z) || 1)), oz = field((x, z) => -z / (Math.hypot(x, z) || 1));
+  const rms = (...f) => Math.sqrt(f.reduce((t, a) => t + a.reduce((u, v) => u + v * v, 0), 0) / N);
+  const ks = 1 / rms(sx, sz), kd = 1.2 / rms(ox, oz);
+  const at = (a, x, y) => {
+    const i = Math.floor(x), j = Math.floor(y), u = x - i, v = y - j, w = (p, q) => a[((q % n) + n) % n * n + ((p % n) + n) % n];
+    return (w(i, j) * (1 - u) + w(i + 1, j) * u) * (1 - v) + (w(i, j + 1) * (1 - u) + w(i + 1, j + 1) * u) * v;
+  };
+  const data = new Uint16Array(N * 4);
+  for (let j = 0, q = 0; j < n; j++) for (let i = 0; i < n; i++, q++) {
+    const x = i + ox[q] * kd, y = j + oz[q] * kd, a = at(sx, x, y) * ks, b = at(sz, x, y) * ks; // crestas afiladas, valles anchos
+    data[q * 4] = half(a);
+    data[q * 4 + 1] = half(b);
+    data[q * 4 + 2] = half(a * a + b * b);
+    data[q * 4 + 3] = 15360;
   }
   const t = new THREE.DataTexture(data, n, n, THREE.RGBAFormat, THREE.HalfFloatType);
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
@@ -87,13 +126,13 @@ function shoreTexture(track) {
 
 export function createWater(track, skyTex, reflTex, land, flash) {
   const { sea } = track, SUN = sunOf(land.mood), W = land.mood.water, V3 = (a) => vec3(...a);
-  const time = uniform(0), center = uniform(new THREE.Vector2()), wakeCenter = uniform(new THREE.Vector2()), useRefl = uniform(1);
+  const time = uniform(0), center = uniform(new THREE.Vector2()), wakeCenter = uniform(new THREE.Vector2()), useRefl = uniform(1), reflSize = uniform(new THREE.Vector2(1, 1));
   const wakeData = new Uint16Array(WAKE_N * WAKE_N * 2);
   const wakeTex = new THREE.DataTexture(wakeData, WAKE_N, WAKE_N, THREE.RGFormat, THREE.HalfFloatType);
   wakeTex.wrapS = wakeTex.wrapT = THREE.RepeatWrapping;
   wakeTex.magFilter = wakeTex.minFilter = THREE.LinearFilter;
   wakeTex.needsUpdate = true;
-  const detail = detailTexture(), shore = shoreTexture(track);
+  const ripple = rippleTexture(), shore = shoreTexture(track);
 
   const mask = (p) => {
     const t = float(sea.calm).sub(p.x.mul(sea.dir[0])).sub(p.y.mul(sea.dir[1])).div(sea.calm - sea.full).clamp(0, 1);
@@ -116,6 +155,15 @@ export function createWater(track, skyTex, reflTex, land, flash) {
     return smoothstep(float((WAKE_N * WAKE_CELL) / 2 - 2), float((WAKE_N * WAKE_CELL) / 2 - 16), d.x.max(d.y));
   };
 
+  // Capas de rizado: tamaño del azulejo (m), giro respecto al viento, velocidad (m/s) y pendiente media cuadrática
+  const swell = sea.waves.reduce((a, b) => (b.amp > a.amp ? b : a)), wind = Math.atan2(swell.dz, swell.dx);
+  const LAYERS = [[31, 0.32, 2.6, 0.022], [9.7, -0.41, 1.5, 0.032], [2.9, 0.12, 0.8, 0.045]];
+  const layer = (p, [size, turn, speed]) => {
+    const c = Math.cos(wind + turn), s = Math.sin(wind + turn);
+    const t = texture(ripple, vec2(p.x.mul(c).add(p.y.mul(s)).sub(time.mul(speed)), p.y.mul(c).sub(p.x.mul(s))).div(size)).toVar();
+    return { slope: vec2(t.x.mul(c).sub(t.y.mul(s)), t.x.mul(s).add(t.y.mul(c))), lost: t.z.sub(t.xy.dot(t.xy)).max(0) };
+  };
+
   const mat = new THREE.MeshBasicNodeMaterial({ fog: false });
   mat.positionNode = Fn(() => {
     const p = positionGeometry.xz.add(center).toVar();
@@ -132,11 +180,13 @@ export function createWater(track, skyTex, reflTex, land, flash) {
 
     // Pendiente: olas analíticas + estela + rizado
     const m = mask(p).toVar();
-    let g = vec2(0);
+    let g = vec2(0), lost = float(0.0011); // lost: pendiente² que ya no se distingue y pasa a ser rugosidad
     for (const v of sea.waves) {
       const ph = phase(v, p).toVar();
       let d = ph.cos().mul(ph.sin().mul(2 * SHARP).add(1)).mul(v.amp * v.k);
-      d = v.swell ? d.mul(m) : d.mul(smoothstep(v.k > 0.5 ? 260 : 700, 30, dist));
+      const near = v.swell ? m : smoothstep(v.k > 0.5 ? 260 : 700, 30, dist).toVar();
+      d = d.mul(near);
+      if (!v.swell) lost = lost.add(near.mul(near).oneMinus().mul((v.amp * v.k) ** 2 / 2));
       g = g.add(vec2(v.dx, v.dz).mul(d));
     }
     const ww = wakeWeight(p).toVar();
@@ -146,31 +196,36 @@ export function createWater(track, skyTex, reflTex, land, flash) {
     const wg = vec2(tap(1, 0).sub(tap(-1, 0)), tap(0, 1).sub(tap(0, -1))).div(2 * WAKE_CELL).mul(ww);
     // Rachas: manchas de viento que rizan el agua y dejan otras zonas como un espejo
     const gust = texture(land.water, p.div(210).add(vec2(time.mul(0.006), time.mul(0.0035)))).b.mul(0.65).add(texture(land.water, p.div(71).sub(vec2(time.mul(0.008), 0))).b.mul(0.35)).toVar();
-    const breeze = smoothstep(0.3, 0.68, gust).mul(1.15).add(0.45);
-    const d1 = texture(detail, p.div(5.3).add(vec2(time.mul(0.05), time.mul(0.034))));
-    const d2 = texture(detail, p.yx.div(17).add(vec2(time.mul(-0.021), time.mul(0.026))));
-    const dg = d1.xy.mul(0.055).add(d2.yx.mul(0.05)).mul(breeze).mul(W.rough).toVar();
+    const breeze = smoothstep(0.3, 0.68, gust).mul(W.gusts[1]).add(W.gusts[0]);
+    const dg = vec2(0).toVar();
+    for (const L of LAYERS) {
+      const { slope: q, lost: w } = layer(p, L), k = breeze.mul(L[3] * W.rough).toVar();
+      dg.addAssign(q.mul(k));
+      lost = lost.add(w.mul(k).mul(k));
+    }
     if (land.mood.rain) { // la lluvia pica la superficie
-      const d3 = texture(detail, p.div(1.35).add(vec2(time.mul(0.9).floor().mul(0.37), time.mul(1.7).fract().mul(0.05))));
-      dg.addAssign(d3.xy.mul(0.05).mul(smoothstep(45, 8, dist)));
+      const d3 = texture(ripple, p.div(1.35).add(vec2(time.mul(0.9).floor().mul(0.37), time.mul(1.7).fract().mul(0.05))));
+      dg.addAssign(d3.xy.mul(0.045).mul(smoothstep(45, 8, dist)));
     }
-    else { // rizado de centímetros: solo se ve de cerca y quita el aspecto de plástico
-      const d3 = texture(detail, p.yx.div(1.9).add(vec2(time.mul(0.11), time.mul(-0.08)))), d4 = texture(detail, p.div(0.83).sub(vec2(time.mul(0.16), time.mul(0.12))));
-      dg.addAssign(d3.xy.mul(0.034).add(d4.yx.mul(0.02)).mul(breeze).mul(smoothstep(38, 5, dist)));
-    }
+    const rough2 = lost.toVar(), rough = rough2.sqrt().toVar();
     const slope = g.add(wg).add(dg).toVar();
     const N = normalize(vec3(slope.x.negate(), 1, slope.y.negate())).toVar();
 
-    // Reflejo del cielo + reflejo plano de la escena
-    const R = reflect(V.negate(), N).toVar();
+    // De lejos solo se ven las caras de las olas que miran a la cámara: el reflejo sube hacia el cielo alto
+    const flat = normalize(vec2(V.x, V.z)), lean = rough2.div(V.y.max(0).add(rough).max(0.01)).mul(0.55);
+    const Ns = normalize(N.add(vec3(flat.x, 0, flat.y).mul(lean))).toVar();
+    // Reflejo del cielo, tanto más borroso cuanto más rizada está el agua que no se distingue
+    const R = reflect(V.negate(), Ns).toVar();
     const Rk = normalize(vec3(R.x, R.y.abs().max(0.02), R.z)).toVar();
-    const lod = smoothstep(15, 500, dist).mul(2.6).add(0.6);
-    const sky = texture(skyTex, equirectUV(Rk)).level(lod).rgb.mul(flash.mul(1.6).add(1)).toVar();
-    const wob = N.xz.mul(vec2(0.1, 0.16)).mul(float(1).sub(smoothstep(150, 700, dist).mul(0.7)));
-    const pl = texture(reflTex, vec2(screenUV.x.oneMinus(), screenUV.y).add(wob)).level(0);
+    const sky = texture(skyTex, equirectUV(Rk)).level(rough.mul(17).add(0.35).min(3.6)).rgb.mul(flash.mul(1.6).add(1)).toVar();
+    // Reflejo de la escena: el rayo reflejado, visto desde la cámara simétrica bajo el agua, avanza REACH metros
+    const REACH = 4, hit = cameraProjectionMatrix.mul(cameraViewMatrix).mul(vec4(positionWorld.add(vec3(Rk.x, Rk.y.negate(), Rk.z).mul(REACH)), 1)).toVar();
+    const at = hit.xy.div(hit.w.max(0.01)).mul(vec2(-0.5, -0.5)).add(0.5).clamp(0.004, 0.996).toVar();
+    const blur = rough.mul(REACH * 0.6).div(dist.add(REACH)).mul(reflSize.y).max(1).log2();
+    const pl = texture(reflTex, at).level(blur).toVar();
     const refl = mix(sky, pl.rgb.div(pl.a.max(0.001)), pl.a.clamp(0, 1).mul(useRefl));
-    const nv = N.dot(V).max(0.0).toVar();
-    const fres = nv.oneMinus().pow(5).mul(0.96).add(0.03).mul(0.86);
+    const nv = Ns.dot(V).max(0.0).toVar();
+    const fres = nv.oneMinus().pow(rough.mul(-2.69).exp().mul(5)).div(rough.pow(1.5).mul(11).add(1)).mul(0.98).add(0.02).mul(0.92);
 
     // Color del agua
     const { x0, z0, c, nx, nz } = track.field;
@@ -197,9 +252,10 @@ export function createWater(track, skyTex, reflTex, land, flash) {
 
     const col = mix(body, refl, fres).toVar();
 
-    // Destello del sol
-    const sh = R.dot(uniform(SUN)).max(0).toVar();
-    const glint = sh.pow(520).mul(9).add(sh.pow(70).mul(0.42));
+    // Destello del sol: qué parte de las caras diminutas del agua lo devuelve a la cámara (Cox y Munk)
+    const H = normalize(V.add(uniform(SUN))).toVar(), miss = H.xz.negate().div(H.y).sub(slope).toVar();
+    const facets = miss.dot(miss).div(rough2.mul(-2)).exp().div(rough2.mul(6.283).mul(H.y.pow(4)));
+    const glint = facets.mul(H.dot(V).max(0).oneMinus().pow(5).mul(0.98).add(0.02)).div(V.y.max(0.06).mul(4)).mul(W.sun).min(W.sun * 1.6);
     col.addAssign(V3(W.glint).mul(glint).mul(sunny));
 
     // Espuma
@@ -236,7 +292,7 @@ export function createWater(track, skyTex, reflTex, land, flash) {
   mesh.frustumCulled = false;
 
   return {
-    mesh, useRefl,
+    mesh, useRefl, reflSize,
     update(t, x, z, wake) {
       time.value = t;
       center.value.set(Math.round(x * 2) / 2, Math.round(z * 2) / 2);
