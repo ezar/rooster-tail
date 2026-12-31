@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Marejada: carreras de motos de agua</title>
-<meta name="claude:search" content="Juego arcade de carreras de motos de agua en 3D, en español. Se compite a dos vueltas contra cinco rivales en una cala mediterránea al atardecer, saltando olas y rodeando boyas. Se maneja con teclado o mando. Jet ski racing game, similar in spirit to Wave Race or Rapid Tide.">
+<meta name="claude:search" content="Juego arcade de carreras de motos de agua en 3D, en español. Se compite a dos vueltas contra cinco rivales en una cala mediterránea al atardecer, saltando olas y rodeando boyas. Se maneja con teclado, mando o controles táctiles en el móvil. Jet ski racing game, similar in spirit to Wave Race or Rapid Tide.">
 </head>
 <body>
 <canvas id="view"></canvas>
@@ -16,7 +16,7 @@
   <dl id="stats"></dl>
   <button id="start" class="go">Correr</button>
   <p id="best"></p>
-  <p id="touch" hidden>Para pilotar hace falta teclado o mando. <button id="watch" class="link">Ver una carrera automática</button></p>
+  <p id="touchHelp">La moto acelera sola. Desliza el pulgar izquierdo para girar. Mantén Salto y suéltalo en la cresta; en el aire, mantenlo y desliza para una acrobacia. <span id="rotate">Mejor con el móvil en horizontal.</span></p>
   <ul class="keys">
     <li><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> o flechas: gas, giro y freno</li>
     <li><kbd>Espacio</kbd> turbo</li>
@@ -37,6 +37,14 @@
   <div id="buoy"></div>
   <div id="feed" aria-live="polite"></div>
   <div id="big"></div>
+</section>
+
+<section id="pad" hidden>
+  <div id="stick"><div id="stickBase"><i id="stickKnob"></i></div></div>
+  <button data-hold="brake" class="hold brake">Freno</button>
+  <button data-hold="lean" class="hold lean">Salto</button>
+  <button data-hold="turbo" class="hold boost">Turbo</button>
+  <div class="mini"><button id="tRescue">Volver</button><button id="tPause">Pausa</button></div>
 </section>
 
 <section id="pause" class="sheet" hidden>

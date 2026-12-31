@@ -13,6 +13,7 @@ import { Race } from './sim/race.js';
 import { MODELS } from './sim/ski.js';
 import { Track } from './sim/track.js';
 import { fmt, Records } from './storage.js';
+import { bindTouch } from './touch.js';
 
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
@@ -46,8 +47,18 @@ async function boot() {
     return;
   }
 
+  const pad = bindTouch($('pad'), input.touch);
+  const releaseAll = () => (pad.release(), input.clear());
+  // Los mandos en pantalla salen en móviles y tabletas, o al primer toque en un equipo híbrido.
+  const useTouch = () => {
+    input.touch.active = true;
+    document.body.classList.add('touch');
+    if (mode === 'race' && !paused && !$('hud').hidden) $('pad').hidden = false;
+  };
+  addEventListener('touchstart', () => input.touch.active || useTouch(), { passive: true });
+
   let race, mode = 'menu', model = 'equilibrada', paused = false, resultsAt = 0;
-  const show = (id) => ['menu', 'hud', 'pause', 'results'].forEach((s) => ($(s).hidden = s !== id && !(s === 'hud' && id === 'pause')));
+  const show = (id) => ['menu', 'hud', 'pause', 'results'].forEach((s) => ($(s).hidden = s !== id && !(s === 'hud' && id === 'pause')), ($('pad').hidden = id !== 'hud' || !input.touch.active));
 
   function menu() {
     mode = 'menu';
@@ -68,7 +79,7 @@ async function boot() {
     gfx.setRace(race);
     gfx.setMode('race');
     hud.reset();
-    input.clear();
+    releaseAll();
     audio.start();
     show('hud');
     document.activeElement?.blur();
@@ -76,7 +87,7 @@ async function boot() {
   function pause(on) {
     if (mode !== 'race' || race.phase === 'finished' || paused === on) return;
     paused = on;
-    input.clear();
+    releaseAll();
     show(on ? 'pause' : 'hud');
     if (on) $('resume').focus();
     else document.activeElement?.blur();
@@ -102,10 +113,10 @@ async function boot() {
     $('skis').append(b);
   }
   $('start').onclick = $('again').onclick = $('restart').onclick = () => start();
-  $('watch').onclick = () => start(true);
   $('resume').onclick = () => pause(false);
   $('quit').onclick = $('back').onclick = menu;
-  $('touch').hidden = !matchMedia('(pointer: coarse)').matches;
+  $('tPause').onclick = () => pause(true);
+  $('tRescue').onclick = () => race.phase === 'race' && race.rescue();
 
   addEventListener('keydown', (e) => {
     if (e.ctrlKey || e.metaKey || e.altKey) return;
@@ -118,15 +129,24 @@ async function boot() {
     if ((e.code === 'Escape' || e.code === 'KeyP') && !e.repeat) return pause(!paused);
     if (paused || !$('results').hidden) return;
     if (e.code === 'KeyR' && !e.repeat && race.phase === 'race') race.rescue();
-    if (input.key(e.code, true)) e.preventDefault();
+    if (input.key(e.code, true)) {
+      e.preventDefault();
+      if (input.touch.active) { // quien usa teclado recupera el gas manual
+        input.touch.active = false;
+        document.body.classList.remove('touch');
+        $('pad').hidden = true;
+      }
+    }
   });
   addEventListener('keyup', (e) => input.key(e.code, false));
-  addEventListener('blur', () => (input.clear(), pause(true)));
+  addEventListener('blur', () => (releaseAll(), pause(true)));
   document.addEventListener('visibilitychange', () => document.hidden && pause(true));
+
+  if (matchMedia('(pointer: coarse)').matches) useTouch();
 
   // --- ajuste automático de calidad
   const perf = { sum: 0, n: 0, warm: 0 };
-  let quality = params.has('q') ? +params.get('q') : 2;
+  let quality = params.has('q') ? +params.get('q') : input.touch.active ? 1 : 2;
   gfx.setQuality(quality);
   function watchPerf(dt) {
     if (params.has('q') || dt > 0.25) return;

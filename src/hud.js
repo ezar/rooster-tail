@@ -36,7 +36,7 @@ export class Hud {
     const left = b.s + Math.floor(r.gate / B.length) * this.track.length - r.p;
     set($('buoy'), r.finish || race.phase === 'countdown' ? '' : b.side > 0 ? `Boya roja, por la derecha: ${Math.max(0, Math.round(left))} m` : `Boya amarilla, por la izquierda: ${Math.max(0, Math.round(left))} m`);
 
-    const warn = r.wrong > 1 ? 'Vas al revés' : r.stuck > 1.5 ? 'Pulsa R para volver' : '';
+    const warn = r.wrong > 1 ? 'Vas al revés' : r.stuck > 1.5 ? document.body.classList.contains('touch') ? 'Toca Volver' : 'Pulsa R para volver' : '';
     if (warn !== this.warned) {
       this.warned = warn;
       this.big(warn, 'warn');

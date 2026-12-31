@@ -62,3 +62,17 @@ test('formato de tiempo', () => {
   assert.equal(fmt(59.999), '1:00.00');
   assert.equal(fmt(151.237), '2:31.24');
 });
+
+test('táctil: gas automático, el freno lo corta y clear() lo suelta todo', () => {
+  const i = new Input();
+  assert.equal(i.read().throttle, 0, 'sin táctil no acelera solo');
+  i.touch.active = true;
+  assert.equal(i.read().throttle, 1);
+  Object.assign(i.touch, { steer: 0.5, pitch: 1, lean: true, turbo: true });
+  assert.deepEqual(i.read(), { throttle: 1, brake: 0, steer: 0.5, turbo: true, lean: true, pitchIn: 1 });
+  i.touch.brake = true;
+  assert.equal(i.read().throttle, 0);
+  assert.equal(i.read().brake, 1);
+  i.clear();
+  assert.deepEqual(i.read(), { throttle: 1, brake: 0, steer: 0, turbo: false, lean: false, pitchIn: 0 });
+});

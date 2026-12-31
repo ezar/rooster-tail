@@ -8,6 +8,7 @@ export class Input {
   constructor() {
     this.held = new Set();
     this.padPrev = [];
+    this.touch = { active: false, steer: 0, pitch: 0, brake: false, turbo: false, lean: false };
   }
 
   key(code, down) {
@@ -18,6 +19,7 @@ export class Input {
 
   clear() {
     this.held.clear();
+    Object.assign(this.touch, { steer: 0, pitch: 0, brake: false, turbo: false, lean: false });
   }
 
   /** Combina teclado y mando (si hay) en los mandos de la moto. */
@@ -28,6 +30,16 @@ export class Input {
       throttle: h.up || 0, brake: h.down || 0, steer: (h.right || 0) - (h.left || 0), turbo: !!h.turbo, lean: !!h.lean,
       pitchIn: (h.down || 0) - (h.up || 0),
     };
+    const t = this.touch;
+    if (t.active) {
+      // En táctil el gas es automático; el freno lo corta.
+      if (t.brake) o.brake = 1;
+      else if (!o.brake) o.throttle = 1;
+      o.steer ||= t.steer;
+      o.pitchIn = t.pitch || o.pitchIn;
+      o.turbo ||= t.turbo;
+      o.lean ||= t.lean;
+    }
     if (pad) {
       const b = (i) => pad.buttons[i]?.value || 0;
       o.throttle = Math.max(o.throttle, b(7));

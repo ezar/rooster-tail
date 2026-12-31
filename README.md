@@ -22,6 +22,9 @@ npm run build    # dist/index.html, un único archivo jugable
 | Volver al recorrido | R | Y |
 | Pausa / sonido | Esc o P / M | Start |
 
+En móviles y tabletas salen mandos en pantalla: gas automático, pulgar izquierdo para girar y botones de
+Turbo, Salto y Freno. En el aire, Salto + deslizar hace una acrobacia.
+
 ## Dónde tocar
 
 - `src/sim/ski.js`: manejo y las tres motos (`MODELS`).
