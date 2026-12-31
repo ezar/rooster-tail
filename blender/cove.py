@@ -33,7 +33,7 @@ def relief(D):
     return H, Z2, det
 
 
-def place(D, skip=('sailboat', 'buoy')):
+def place(D, skip=('sailboat', 'buoy', 'lamp')):
     """Reparte copias de los objetos de escena.blend, que ya tiene que estar abierto."""
     s = bpy.context.scene
     protos = {o.name: o for o in s.objects if o.type == 'MESH'}

@@ -3,7 +3,7 @@
 ![Rooster Tail](assets/portada.webp)
 
 Carreras de motos de agua en el navegador: dos vueltas contra cinco rivales, en Cala Brava
-(atardecer, mar de fondo) o en Cabo Trueno (tormenta, olas grandes).
+(atardecer, mar de fondo), Cabo Trueno (tormenta, olas grandes) o Puerto Luna (de noche, mar tranquila).
 Three.js (WebGPU, con WebGL 2 como alternativa), física propia a 120 Hz y sonido sintetizado con Web Audio.
 
 **Jugar: https://ezar.github.io/rooster-tail/**
@@ -46,7 +46,8 @@ volver a hornear la luz, porque las sombras de la cala están calculadas de ante
     python scenery.py                      # casas, faro, vegetación, rocas, barcas y boyas
     python textures.py                     # roca, arena, matorral, espuma y follaje
     node ../tools/export-scene.mjs /tmp/scene.json && python light.py /tmp/scene.json
-    node ../tools/export-scene.mjs /tmp/trueno.json trueno && python light.py /tmp/trueno.json   # el otro circuito
+    node ../tools/export-scene.mjs /tmp/trueno.json trueno && python light.py /tmp/trueno.json
+    node ../tools/export-scene.mjs /tmp/luna.json luna && python light.py /tmp/luna.json   # también hornea las farolas
 
 Las imágenes del menú y la portada son renders de Cycles:
 
@@ -59,9 +60,9 @@ Las imágenes del menú y la portada son renders de Cycles:
 - `src/sim/waves.js`: oleaje y corriente. La física y el shader del agua leen los mismos valores.
 - `src/sim/wake.js`: estelas; rebotan en la orilla y mueven motos y boyas.
 - `src/sim/courses.js`: circuitos: trazado, boyas, relieve y olas de cada uno.
-- `src/gfx/moods.js`: sol, cielo y colores de cada circuito; `src/gfx/storm.js`: lluvia, rayos y faro.
+- `src/gfx/moods.js`: sol, cielo y colores de cada circuito; `src/gfx/storm.js`: lluvia, rayos y faro; `src/gfx/night.js`: farolas, balizas encendidas y luces de las motos.
 - `src/sim/race.js`: vueltas, rivales (`RIVALS`), premios y penalizaciones.
 - `src/gfx/`: agua, cielo, terreno, modelos y salpicaduras. `src/dsp.js`: muestras de sonido generadas al cargar; `src/audio.js`: su mezcla en carrera.
 
 Parámetros de URL: `?webgl` fuerza WebGL 2, `?q=0..2` fija la calidad, `?auto` corre solo,
-`?circuito=trueno` empieza en Cabo Trueno.
+`?circuito=trueno` empieza en Cabo Trueno y `?circuito=luna`, en Puerto Luna.

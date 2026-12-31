@@ -18,7 +18,7 @@ function joint(p, q, a, b, pole, out) {
 }
 
 /** Pintura, neopreno, goma y metal en un solo material: los colores del piloto entran como uniformes. */
-function finish(model, main, accent, suit, { sunAt, beads }, soaked, span) {
+function finish(model, main, accent, suit, { sunAt, lampAt, beads }, soaked, span) {
   const m = new THREE.MeshPhysicalNodeMaterial();
   const c1 = uniform(new THREE.Color(main)), c2 = uniform(new THREE.Color(accent)), c3 = uniform(new THREE.Color(suit));
   const pbr = attribute('pbr', 'vec4'), kind = pbr.w, mask = texture(model.mask, uv());
@@ -44,6 +44,8 @@ function finish(model, main, accent, suit, { sunAt, beads }, soaked, span) {
   m.clearcoatRoughnessNode = float(0.07).add(grime.abs().mul(0.8));
   // Bajo la sombra horneada de la isla la moto pierde sol, pero nunca del todo: tiene que seguir leyéndose
   if (sunAt) m.receivedShadowNode = Fn(([shadow]) => shadow.mul(mix(float(0.42), float(1), sunAt(positionWorld.xz))));
+  // De noche, la luz de las farolas más cercanas la tiñe por los lados
+  if (lampAt) m.emissiveNode = painted.mul(lampAt(positionWorld.xz)).mul(occ).mul(0.7);
   m.envMapIntensity = 1;
   // Un reflejo del sol en una gota puede dar un píxel cientos de veces más brillante que el propio sol: el resplandor lo volvería una mancha
   m.outputNode = vec4(output.rgb.min(9), output.a);

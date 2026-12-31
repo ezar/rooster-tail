@@ -93,4 +93,51 @@ const TRUENO = {
     dir: [0.62, 0.78], calm: 190, full: -20, min: 0.2,
   }),
 };
-export const COURSES = { cala: CALA, trueno: TRUENO };
+// Puerto Luna: diques [x1, z1, x2, z2] que cierran la dársena
+export const PIERS = [[-296, 285, -330, 150], [402, -95, 398, -190]];
+const LUNA = {
+  id: 'luna',
+  name: 'Puerto Luna',
+  kind: 'De noche, mar tranquila',
+  lead: 'Dos vueltas a Puerto Luna, de noche. Agua lisa y curvas cerradas: manda la trazada.',
+  // Sale por el muelle, sigue la luna hasta mar abierto y vuelve rodeando la isla del pueblo
+  points: [
+    [130, 236], [30, 242], [-80, 236], [-178, 208], [-232, 142], [-222, 62], [-262, -14], [-336, -66], [-346, -150], [-276, -206],
+    [-180, -186], [-96, -212], [0, -250], [104, -234], [170, -170], [256, -146], [328, -84], [322, 8], [248, 58], [226, 124], [236, 178], [200, 222],
+  ],
+  buoys: [
+    [0.065, 7, -1], [0.12, -7, 1], [0.175, 9, 1], [0.225, -8, -1], [0.28, 6, 1], [0.335, -9, 1], [0.385, 8, 1], [0.435, 2, -1],
+    [0.485, -9, 1], [0.54, 6, -1], [0.595, -5, 1], [0.65, 8, -1], [0.705, -7, 1], [0.76, 9, 1], [0.81, -6, -1], [0.86, 7, 1], [0.91, -8, -1], [0.955, 5, 1],
+  ],
+  shape(x, z, d, isle) {
+    const open = isle ? 1 : smoothstep(40, 130, x * 0.55 + z * 0.84 + (fbm(x * 0.012 + 8, z * 0.012 + 5, 3) - 0.5) * 60);
+    let h = -9;
+    if (d < 0) h = lerp(-9, Math.max(-9, d * 0.4 - 0.25), open);
+    else {
+      const n = fbm(x * 0.015 + 17, z * 0.015 + 23, 5), ridge = Math.abs(fbm(x * 0.03 + 3, z * 0.03 + 6, 4) - 0.5) * 2;
+      // Paseo llano junto al agua y, detrás, el pueblo que sube
+      const quay = Math.min(d, 8) * 0.21, rise = smoothstep(17, isle ? 92 : 150, d - (n - 0.5) * 14);
+      h = lerp(-9, quay + rise * (isle ? 34 : 52) * (0.45 + n * 0.8) + rise * ridge * 5, open);
+    }
+    if (!isle && d > 2) for (const [a, b, u, v] of PIERS) {
+      const t = clamp(((x - a) * (u - a) + (z - b) * (v - b)) / ((u - a) ** 2 + (v - b) ** 2), 0, 1);
+      h = Math.max(h, lerp(-9, 2.6, smoothstep(17, 4, Math.hypot(x - a - (u - a) * t, z - b - (v - b) * t))) * smoothstep(2, 8, d) - 9 * smoothstep(8, 2, d));
+    }
+    return h;
+  },
+  sea: new Sea({
+    // Noche en calma: mar de fondo largo y suave fuera, casi un plato dentro de la dársena
+    waves: [
+      wave(64, 0.62, 0.62, 0.78, 0.0, 1),
+      wave(49, 0.4, 0.86, 0.5, 1.7, 1),
+      wave(36, 0.3, 0.3, 0.95, 3.9, 1),
+      wave(22, 0.09, 0.95, 0.3, 2.1, 0),
+      wave(14, 0.055, 0.4, 0.92, 4.2, 0),
+      wave(9.5, 0.03, 0.9, -0.43, 0.6, 0),
+      wave(6.3, 0.018, 0.3, 0.95, 3.3, 0),
+      wave(4.1, 0.009, 0.99, 0.1, 5.1, 0),
+    ],
+    dir: [0.6, 0.8], calm: 110, full: -170, min: 0.12,
+  }),
+};
+export const COURSES = { cala: CALA, trueno: TRUENO, luna: LUNA };

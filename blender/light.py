@@ -1,4 +1,4 @@
-"""Luz horneada de un circuito. python light.py escena.json → assets/luz[-circuito].webp (R sol, G cielo) y relieve[-circuito].webp (pendientes finas)."""
+"""Luz horneada de un circuito. python light.py escena.json → assets/luz[-circuito].webp (R sol, G cielo, B farolas) y relieve[-circuito].webp (pendientes finas)."""
 import sys, json, time
 import numpy as np
 from PIL import Image
@@ -71,7 +71,14 @@ def bake(kind, samples):
             o.visible_shadow = True
         free = np.empty_like(px)
         img.pixels.foreach_get(free)
+        s.collection.objects.unlink(lo)
         return np.where(free > 0.004, px / np.maximum(free, 0.004), 0).reshape(BS[1], BS[0], 4)[::-1, :, 0]
+    elif kind == 'lamp':
+        b = nt.nodes.new('ShaderNodeBsdfDiffuse')
+        b.inputs['Color'].default_value = (1, 1, 1, 1)
+        nt.links.new(b.outputs[0], out.inputs[0])
+        s.cycles.max_bounces = 0
+        bpy.ops.object.bake(type='DIFFUSE', pass_filter={'DIRECT'})
     else:
         a, e = nt.nodes.new('ShaderNodeAmbientOcclusion'), nt.nodes.new('ShaderNodeEmission')
         a.inputs['Distance'].default_value = 26
@@ -89,5 +96,18 @@ log('sol', round(float(sun.mean()), 3), round(float(sun.max()), 3))
 ao = bake('ao', 5)
 log('ao', round(float(ao.mean()), 3))
 sun, ao = gaussian_filter(np.clip(sun, 0, 1), 0.6), gaussian_filter(np.clip(ao, 0, 1), 0.9)
-Image.fromarray((np.dstack([sun, ao, ao * 0]) * 255).astype(np.uint8)).save(LIGHT, quality=86, method=6)
+lamp = ao * 0
+if D['things'].get('lamp'):
+    # Cada farola es una luz de verdad: las casas y los muros le hacen sombra
+    for i, p in enumerate(D['things']['lamp']):
+        wall = p['tint'] == 1
+        li = bpy.data.lights.new(f'farola{i}', 'POINT')
+        li.energy, li.shadow_soft_size = (900 if wall else 2200), 0.25
+        lo = bpy.data.objects.new(li.name, li)
+        lo.location = G(p['x'], p['y'] + (0 if wall else 5.2), p['z'])
+        s.collection.objects.link(lo)
+    lamp = bake('lamp', 24)
+    log('farolas', len(D['things']['lamp']), round(float(lamp.mean()), 3), round(float(np.percentile(lamp, 99)), 3))
+    lamp = np.sqrt(np.clip(gaussian_filter(np.maximum(lamp, 0), 0.8) / 4, 0, 1))   # en raíz: guarda bien las colas tenues
+Image.fromarray((np.dstack([sun, ao, lamp]) * 255).astype(np.uint8)).save(LIGHT, quality=86, method=6)
 log('fin', os.path.getsize(LIGHT) // 1024, 'KB')

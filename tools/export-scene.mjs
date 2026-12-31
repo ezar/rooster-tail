@@ -1,4 +1,4 @@
-// Vuelca relieve y objetos a JSON para hornear la luz en Blender: node tools/export-scene.mjs salida.json [cala | trueno]
+// Vuelca relieve y objetos a JSON para hornear la luz en Blender: node tools/export-scene.mjs salida.json [cala | trueno | luna]
 import { writeFileSync } from 'node:fs';
 import { MOODS } from '../src/gfx/moods.js';
 import { placement } from '../src/gfx/placement.js';
