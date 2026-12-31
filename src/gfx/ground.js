@@ -46,13 +46,14 @@ export async function loadGround(track, light = false) {
   /** Altura de la roca vista desde los tres ejes. */
   const rockAt = (p, n, scale) => {
     const w = n.abs().pow(4).toVar(), q = p.div(scale);
-    return texture(soil, q.zy).r.mul(w.x).add(texture(soil, q.xy).r.mul(w.z)).add(texture(soil, q.xz).r.mul(w.y)).div(w.x.add(w.y).add(w.z));
+    return texture(soil, q.zy).bias(1).r.mul(w.x).add(texture(soil, q.xy).bias(1).r.mul(w.z)).add(texture(soil, q.xz).bias(1).r.mul(w.y)).div(w.x.add(w.y).add(w.z));
   };
-  /** Relieve a partir de una altura en metros, con derivadas de pantalla. Devuelve la normal en mundo. */
-  const bump = (N, h) => {
+  /** Relieve a partir de una altura en metros, con derivadas de pantalla. `fx`, `fy`: lo que cambia a un píxel de distancia la parte
+   *  medida aparte, porque la derivada de la tarjeta va por bloques de 2×2 y de cerca se ve a cuadros. Devuelve la normal en mundo. */
+  const bump = (N, h, fx = 0, fy = 0) => {
     const sx = dFdx(positionWorld).toVar(), sy = dFdy(positionWorld).toVar();
     const r1 = sy.cross(N).toVar(), r2 = N.cross(sx), det = sx.dot(r1).toVar();
-    const grad = r1.mul(dFdx(h)).add(r2.mul(dFdy(h))).mul(det.sign());
+    const grad = r1.mul(dFdx(h).add(fx)).add(r2.mul(dFdy(h).add(fy))).mul(det.sign());
     return N.mul(det.abs().max(1e-6)).sub(grad).normalize();
   };
   return {
@@ -108,7 +109,7 @@ export function createLand(track, ground) {
 
     const big = texture(ground.water, P.xz.div(90)).b.toVar(), mid = texture(ground.water, P.xz.div(23)).b.toVar();
     const rock = ground.rockAt(P, N1, 9).toVar(), fine = ground.rockAt(P, N1, 2.3).toVar();
-    const sandT = texture(ground.soil, P.xz.div(3.6)).g.toVar(), scrubT = texture(ground.soil, P.xz.div(5.5)).b.toVar();
+    const sandT = texture(ground.soil, P.xz.div(3.6)).g.toVar(), scrubT = texture(ground.soil, P.xz.div(6.1)).b.mul(0.55).add(texture(ground.soil, vec2(P.x.mul(0.8).sub(P.z.mul(0.6)), P.x.mul(0.6).add(P.z.mul(0.8))).div(17)).b.mul(0.55)).toVar();
 
     // Reparto: arena abajo, roca en lo empinado, matorral en el resto
     const wSand = smoothstep(3.4, 1.5, P.y.add(big.sub(0.5).mul(2.2)).add(rock.sub(0.5))).toVar();
@@ -122,15 +123,28 @@ export function createLand(track, ground) {
     const col = mix(mix(scrubC, rockC, wRock), sandC, wSand).toVar();
     col.mulAssign(cavity.mul(0.35).add(1).clamp(0.55, 1.3));
     // Arena mojada junto al agua
-    const wet = smoothstep(0.75, 0.15, P.y).toVar();
-    col.mulAssign(mix(float(1), float(0.5), wet));
+    const place = texture(ground.water, P.xz.div(70)).level(3).b.toVar(), T = time.mul(0.75).add(place.mul(40)).toVar();
+    // Resaca: cada ola sube deprisa por la arena, se retira despacio y deja la marca
+    const swing = T.sin().add(T.mul(2).cos().mul(0.28)).mul(0.4).add(0.5).clamp(0, 1).toVar();
+    const top = float(ground.mood.soak ? 0.62 : 0.4).mul(place.mul(0.7).add(0.65)).add(mid.sub(0.5).mul(0.16)).toVar();
+    const line = mix(float(0.04), top, swing).toVar(), under = smoothstep(line.add(0.012), line.sub(0.012), P.y).mul(wRock.oneMinus()).toVar();
+    const wet = smoothstep(top.add(0.16), top.sub(0.04), P.y).toVar();
+    col.mulAssign(mix(float(1), float(0.48), wet));
     if (ground.mood.soak) { // empapado y sin sol cálido: más oscuro y con menos color
       col.assign(mix(col, vec3(luminance(col)), wRock.mul(0.35).add(0.2)).mul(mix(mix(vec3(0.5, 0.57, 0.55), vec3(0.42, 0.49, 0.55), wRock), vec3(0.42, 0.45, 0.46), wSand)));
     }
 
-    const height = mix(mix(scrubT.mul(0.34), rock.mul(0.5).add(fine.mul(0.12)), wRock), sandT.mul(mix(float(0.035), float(0.006), wet)).mul(smoothstep(60, 12, positionView.z.negate())), wSand);
-    gN.assign(ground.toView(ground.bump(N1, height)));
-    gRough.assign(mix(ground.mood.soak ? smoothstep(6, 45, positionView.z.negate()).mul(0.3).add(0.66) : float(0.95), float(0.55), wet));
+    // Lengua de espuma en el borde y encaje que se queda atrás al retirarse
+    const lace = texture(ground.water, P.xz.div(2.6).add(vec2(T.sin().mul(0.05), 0))).r.toVar();
+    const rim = smoothstep(line.sub(0.3), line.sub(0.03), P.y).mul(under), trail = smoothstep(top, line, P.y).mul(under.oneMinus()).mul(smoothstep(0.5, 0.75, lace)).mul(0.3).mul(smoothstep(-0.4, 0.6, T.cos().negate()));
+    const froth = smoothstep(0.7, 1.15, rim.mul(0.85).add(lace.mul(0.8)).add(under.mul(0.12))).mul(under).max(trail.mul(wet)).mul(wSand).toVar();
+    col.assign(mix(col.mul(mix(vec3(1), vec3(0.72, 0.9, 0.95), under)), vec3(ground.mood.soak ? 0.55 : 0.86), froth.mul(0.9)));
+
+    const height = mix(mix(scrubT.mul(0.34), fine.mul(0.06), wRock), sandT.mul(mix(float(0.035), float(0.006), wet)).mul(smoothstep(60, 12, positionView.z.negate())), wSand);
+    const crag = wRock.mul(wSand.oneMinus()).mul(0.5).toVar(), step = (d) => ground.rockAt(P.add(d), N1, 9).sub(rock).mul(crag);
+    gN.assign(ground.toView(ground.bump(N1, height, step(dFdx(P)), step(dFdy(P)))));
+    gRough.assign(mix(ground.mood.soak ? smoothstep(6, 45, positionView.z.negate()).mul(0.3).add(0.66) : float(0.95), float(0.42), wet));
+    gRough.assign(mix(mix(gRough, float(0.12), under), float(0.8), froth));
     gOcc.assign(ground.light2(P.xz).y.mul(scrubT.mul(wRock.oneMinus()).mul(wSand.oneMinus()).mul(0.35).add(0.75)).clamp(0, 1));
     return col;
   })();

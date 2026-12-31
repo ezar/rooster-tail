@@ -360,6 +360,7 @@ export async function createScene(canvas, first, { forceWebGL = false, light = f
     sun.position.copy(sun.target.position).addScaledVector(stage.dir, 150);
     dome.position.copy(camera.position);
     water.update(t, camera.position.x, camera.position.z, race.wake);
+    world.cull(camera.position);
     world.update(t, race.phase === 'finished' || S.mode === 'menu' ? -1 : race.player.gate, race.world.height);
     if (storm) {
       storm.update(dt, t, camera);
