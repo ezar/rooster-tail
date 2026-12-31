@@ -3,10 +3,10 @@ import {
   Fn, cameraPosition, equirectUV, float, mix, normalize, positionGeometry, positionWorld, reflect, screenUV,
   smoothstep, texture, uniform, vec2, vec3, vec4,
 } from 'three/tsl';
-import { SHARP, SWELL_MIN, SWELL_Z0, SWELL_Z1, WAVES } from '../sim/waves.js';
+import { SHARP } from '../sim/waves.js';
 import { WAKE_CELL, WAKE_N } from '../sim/wake.js';
 import { rng } from '../sim/util.js';
-import { SUN } from './sky.js';
+import { sunOf } from './sky.js';
 
 const half = THREE.DataUtils.toHalfFloat;
 
@@ -85,7 +85,8 @@ function shoreTexture(track) {
   return t;
 }
 
-export function createWater(track, skyTex, reflTex, land) {
+export function createWater(track, skyTex, reflTex, land, flash) {
+  const { sea } = track, SUN = sunOf(land.mood), W = land.mood.water, V3 = (a) => vec3(...a);
   const time = uniform(0), center = uniform(new THREE.Vector2()), wakeCenter = uniform(new THREE.Vector2()), useRefl = uniform(1);
   const wakeData = new Uint16Array(WAKE_N * WAKE_N * 2);
   const wakeTex = new THREE.DataTexture(wakeData, WAKE_N, WAKE_N, THREE.RGFormat, THREE.HalfFloatType);
@@ -95,14 +96,14 @@ export function createWater(track, skyTex, reflTex, land) {
   const detail = detailTexture(), shore = shoreTexture(track);
 
   const mask = (p) => {
-    const t = float(SWELL_Z0).sub(p.y).div(SWELL_Z0 - SWELL_Z1).clamp(0, 1);
-    return t.mul(t).mul(float(3).sub(t.mul(2))).mul(1 - SWELL_MIN).add(SWELL_MIN);
+    const t = float(sea.calm).sub(p.x.mul(sea.dir[0])).sub(p.y.mul(sea.dir[1])).div(sea.calm - sea.full).clamp(0, 1);
+    return t.mul(t).mul(float(3).sub(t.mul(2))).mul(1 - sea.min).add(sea.min);
   };
   const phase = (v, p) => p.x.mul(v.k * v.dx).add(p.y.mul(v.k * v.dz)).sub(time.mul(v.om)).add(v.phase);
   const waveH = (p) => {
     const m = mask(p).toVar();
     let h = float(0);
-    for (const v of WAVES) {
+    for (const v of sea.waves) {
       const s = phase(v, p).sin().toVar();
       const e = s.add(s.mul(s).sub(0.5).mul(SHARP)).mul(v.amp);
       h = h.add(v.swell ? e.mul(m) : e);
@@ -132,7 +133,7 @@ export function createWater(track, skyTex, reflTex, land) {
     // Pendiente: olas analíticas + estela + rizado
     const m = mask(p).toVar();
     let g = vec2(0);
-    for (const v of WAVES) {
+    for (const v of sea.waves) {
       const ph = phase(v, p).toVar();
       let d = ph.cos().mul(ph.sin().mul(2 * SHARP).add(1)).mul(v.amp * v.k);
       d = v.swell ? d.mul(m) : d.mul(smoothstep(v.k > 0.5 ? 260 : 700, 30, dist));
@@ -148,7 +149,11 @@ export function createWater(track, skyTex, reflTex, land) {
     const breeze = smoothstep(0.3, 0.68, gust).mul(1.15).add(0.45);
     const d1 = texture(detail, p.div(5.3).add(vec2(time.mul(0.05), time.mul(0.034))));
     const d2 = texture(detail, p.yx.div(17).add(vec2(time.mul(-0.021), time.mul(0.026))));
-    const dg = d1.xy.mul(0.055).add(d2.yx.mul(0.05)).mul(breeze);
+    const dg = d1.xy.mul(0.055).add(d2.yx.mul(0.05)).mul(breeze).mul(W.rough).toVar();
+    if (land.mood.rain) { // la lluvia pica la superficie
+      const d3 = texture(detail, p.div(1.35).add(vec2(time.mul(0.9).floor().mul(0.37), time.mul(1.7).fract().mul(0.05))));
+      dg.addAssign(d3.xy.mul(0.05).mul(smoothstep(45, 8, dist)));
+    }
     const slope = g.add(wg).add(dg).toVar();
     const N = normalize(vec3(slope.x.negate(), 1, slope.y.negate())).toVar();
 
@@ -156,7 +161,7 @@ export function createWater(track, skyTex, reflTex, land) {
     const R = reflect(V.negate(), N).toVar();
     const Rk = normalize(vec3(R.x, R.y.abs().max(0.02), R.z)).toVar();
     const lod = smoothstep(15, 500, dist).mul(2.6).add(0.6);
-    const sky = texture(skyTex, equirectUV(Rk)).level(lod).rgb.toVar();
+    const sky = texture(skyTex, equirectUV(Rk)).level(lod).rgb.mul(flash.mul(1.6).add(1)).toVar();
     const wob = N.xz.mul(vec2(0.1, 0.16)).mul(float(1).sub(smoothstep(150, 700, dist).mul(0.7)));
     const pl = texture(reflTex, vec2(screenUV.x.oneMinus(), screenUV.y).add(wob)).level(0);
     const refl = mix(sky, pl.rgb.div(pl.a.max(0.001)), pl.a.clamp(0, 1).mul(useRefl));
@@ -175,15 +180,15 @@ export function createWater(track, skyTex, reflTex, land) {
     const wob2 = vec2(time.mul(0.032), time.mul(0.021));
     const c1 = texture(land.water, seen.div(6.1).add(wob2)).g, c2 = texture(land.water, seen.yx.div(7.7).sub(wob2)).g;
     const caustic = c1.min(c2).mul(4.2).pow(1.35).mul(smoothstep(0.05, 0.8, depth)).mul(depth.mul(-0.33).exp()).mul(sunny.mul(0.8).add(0.2));
-    const bed = mix(vec3(0.62, 0.45, 0.28), vec3(0.05, 0.075, 0.03), weed).mul(sand).mul(vec3(0.52, 0.5, 0.52).add(vec3(0.75, 0.5, 0.3).mul(caustic)).add(vec3(0.3, 0.17, 0.08).mul(sunny)));
+    const bed = mix(vec3(0.62, 0.45, 0.28), vec3(0.05, 0.075, 0.03), weed).mul(sand).mul(V3(W.bedAmb).add(V3(W.caustic).mul(caustic)).add(V3(W.bedSun).mul(sunny)));
     const path = depth.mul(float(1).add(V.y.max(0.2).reciprocal().mul(0.35)));
     const through = path.mul(vec3(-0.62, -0.17, -0.2)).exp();
-    const turbid = mix(vec3(0.006, 0.052, 0.078), vec3(0.018, 0.2, 0.215), smoothstep(-8.5, -1.2, ground)).mul(sunny.mul(0.3).add(0.7));
+    const turbid = mix(V3(W.deep), V3(W.shallow), smoothstep(-8.5, -1.2, ground)).mul(sunny.mul(0.3).add(0.7));
     const deep = mix(turbid, bed, through);
     const sunFlat = normalize(vec3(SUN.x, 0, SUN.z));
     const back = V.negate().dot(sunFlat).max(0).pow(2);
     const crest = positionWorld.y.mul(0.55).add(slope.length().mul(0.9)).clamp(0, 1.3);
-    const sss = vec3(0.03, 0.34, 0.27).mul(crest.mul(back.mul(0.8).add(0.2))).mul(0.75).mul(sunny.mul(0.75).add(0.25));
+    const sss = V3(W.sss).mul(crest.mul(back.mul(0.8).add(0.2))).mul(0.75).mul(sunny.mul(0.75).add(0.25));
     const body = deep.add(sss);
 
     const col = mix(body, refl, fres).toVar();
@@ -191,26 +196,29 @@ export function createWater(track, skyTex, reflTex, land) {
     // Destello del sol
     const sh = R.dot(uniform(SUN)).max(0).toVar();
     const glint = sh.pow(520).mul(9).add(sh.pow(70).mul(0.42));
-    col.addAssign(vec3(1, 0.58, 0.27).mul(glint).mul(sunny));
+    col.addAssign(V3(W.glint).mul(glint).mul(sunny));
 
     // Espuma
     const f1 = texture(land.water, p.div(6.4).add(slope.mul(0.06))).r;
     const f2 = texture(land.water, p.yx.div(12.3).add(vec2(time.mul(0.008), 0))).r;
     const lace = f1.mul(0.62).add(f2.mul(0.5)).toVar();
     const wakeFoam = wk.g.mul(ww).toVar();
-    const cap = smoothstep(0.62, 1.5, positionWorld.y.sub(wk.r).add(g.length().mul(0.8))).mul(0.5).mul(smoothstep(500, 120, dist));
+    const cap = smoothstep(W.caps[0], W.caps[1], positionWorld.y.sub(wk.r).add(g.length().mul(0.8))).mul(W.caps[2]).mul(smoothstep(500, 120, dist)).mul(W.streaks ? smoothstep(0.3, 0.62, texture(land.water, p.div(31).add(vec2(time.mul(0.02), 0))).b).mul(0.75).add(0.25) : float(1));
     const swash = ground.mul(1.5).add(time.mul(0.9).add(p.x.mul(0.05)).sin().mul(0.35)).toVar();
     const beach = smoothstep(-1.1, 0.1, swash).mul(0.9);
-    const amount = wakeFoam.mul(1.25).add(cap).add(beach).clamp(0, 1.25).toVar();
+    // Regueros de espuma que el temporal peina a favor del viento
+    const along = p.x.mul(sea.dir[0]).add(p.y.mul(sea.dir[1])), across = p.x.mul(sea.dir[1]).sub(p.y.mul(sea.dir[0]));
+    const comb = W.streaks ? smoothstep(0.52, 0.8, texture(land.water, vec2(across.div(17), along.div(150).sub(time.mul(0.012)))).b).mul(m).mul(0.42).mul(smoothstep(420, 60, dist)) : float(0);
+    const amount = wakeFoam.mul(1.25).add(cap).add(beach).add(comb).clamp(0, 1.25).toVar();
     const foam = smoothstep(amount.oneMinus(), amount.oneMinus().add(0.38), lace).mul(smoothstep(0.02, 0.2, amount)).toVar();
-    const lit = N.dot(uniform(SUN)).max(0).mul(vec3(1.7, 0.98, 0.56)).mul(sunny).add(f1.mul(0.12)).add(vec3(0.42, 0.42, 0.52));
+    const lit = N.dot(uniform(SUN)).max(0).mul(V3(W.foamSun)).mul(sunny).add(f1.mul(0.12)).add(V3(W.foamAmb).mul(flash.add(1)));
     col.assign(mix(col, lit.mul(0.92), foam.mul(0.9)));
     // Agua aireada bajo la estela
-    col.addAssign(vec3(0.02, 0.13, 0.12).mul(wakeFoam.mul(foam.oneMinus())));
+    col.addAssign(V3(W.air).mul(wakeFoam.mul(foam.oneMinus())));
 
     // Bruma hacia el horizonte
-    const hz = texture(skyTex, equirectUV(normalize(vec3(V.x.negate(), 0.03, V.z.negate())))).level(3).rgb;
-    const fog = float(1).sub(dist.mul(-0.00085).exp()).pow(1.6);
+    const hz = texture(skyTex, equirectUV(normalize(vec3(V.x.negate(), 0.03, V.z.negate())))).level(3).rgb.mul(flash.mul(1.4).add(1));
+    const fog = float(1).sub(dist.mul(-land.mood.fog).exp()).pow(1.6);
     return vec4(mix(col, hz, fog), 1);
   })();
 

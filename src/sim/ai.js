@@ -1,5 +1,4 @@
 import { clamp, wrapAngle } from './util.js';
-import { swellMask } from './waves.js';
 
 /** Piloto automático: usa los mismos mandos y la misma física que el jugador. */
 export class Pilot {
@@ -41,7 +40,7 @@ export class Pilot {
       this.trick = s.tricks ? 0 : this.trick;
       o.lean = this.trick > 0;
       o.pitchIn = 1;
-    } else if (this.hopAt < 0 && swellMask(s.z) > 0.6 && s.wet > 0.2) {
+    } else if (this.hopAt < 0 && tr.sea.mask(s.x, s.z) > 0.6 && s.wet > 0.2) {
       if (s.preload < 0.95) o.lean = true;
       else if (s.vy < 2.2 && this.hopAt > -3) o.lean = true;
       else {

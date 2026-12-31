@@ -10,7 +10,7 @@ import { rng } from '../sim/util.js';
 import { ROCK_DARK, ROCK_LIGHT } from './ground.js';
 import { bytes, image } from './models.js';
 import { placement } from './placement.js';
-import { SUN } from './sky.js';
+import { sunOf } from './sky.js';
 
 // Tipos de superficie: 0 color fijo · 1 tinte · 2 luz encendida · 3 fachada · 4 teja · 5 piedra · 6 postigo · 7 segundo color · 8 hoja
 const FINISH = {
@@ -63,6 +63,7 @@ export async function loadThings(light = false) {
 }
 
 function material(ground, things, leafy) {
+  const { mood } = ground, SUN = sunOf(mood);
   const m = new THREE.MeshStandardNodeMaterial({ metalness: 0, side: leafy ? THREE.DoubleSide : THREE.FrontSide });
   const base = attribute('base', 'vec3'), fin = attribute('fin', 'vec2'), kind = fin.y, inst = attribute('itint', 'vec4'), vis = attribute('ivis', 'vec3');
   const is = (k) => kind.greaterThan(k - 0.5).and(kind.lessThan(k + 0.5));
@@ -71,7 +72,7 @@ function material(ground, things, leafy) {
   if (leafy) {
     // Brisa: la copa se mece más cuanto más alta
     const h = positionGeometry.y.max(0), q = time.mul(1.3).add(inst.w.mul(40));
-    m.positionNode = positionLocal.add(vec3(q.sin().mul(h.mul(h)).mul(0.0022), 0, q.mul(1.37).add(positionGeometry.x).sin().mul(h).mul(0.008)));
+    m.positionNode = positionLocal.add(vec3(q.sin().mul(h.mul(h)).mul(0.0022 * (1 + 2 * mood.rain)), 0, q.mul(1.37 + mood.rain).add(positionGeometry.x).sin().mul(h).mul(0.008 * (1 + 1.5 * mood.rain))));
   }
   m.colorNode = Fn(() => {
     const P = positionWorld, N = normalWorldGeometry.toVar();
@@ -89,7 +90,7 @@ function material(ground, things, leafy) {
       occ.assign(select(leaf, inner, float(0.8)));
       // Contraluz: el sol atraviesa las acículas
       const through = N.dot(vec3(SUN.x, SUN.y, SUN.z)).negate().mul(0.35).add(0.4).clamp(0, 1);
-      gGlow.assign(select(leaf, lf.rgb.mul(base).mul(vec3(1.5, 0.85, 0.3)).mul(through).mul(vis.x), vec3(0)));
+      gGlow.assign(select(leaf, lf.rgb.mul(base).mul(vec3(...mood.leaf)).mul(through).mul(vis.x), vec3(0)));
       gN.assign(ground.toView(N));
     } else {
       occ.assign(texture(things.ao, uv()).r);
@@ -106,7 +107,11 @@ function material(ground, things, leafy) {
       const wet = smoothstep(0.8, 0.1, P.y).toVar();
       col.assign(select(stone, mix(ROCK_DARK, ROCK_LIGHT, rock.mul(0.7).add(fine.mul(0.4))).mul(mix(float(1), float(0.42), wet)), col));
       gRough.assign(select(stone, mix(fin.x, float(0.3), wet), gRough));
-      gGlow.assign(select(is(2), base.mul(2.4), vec3(0)));
+      if (mood.soak) {
+        col.assign(select(is(2), col, col.mul(select(stone, vec3(0.5, 0.54, 0.57), vec3(0.78, 0.8, 0.82)))));
+        gRough.mulAssign(smoothstep(8, 50, positionView.z.negate()).mul(0.3).add(0.7)); // de cerca brilla; de lejos parpadearía
+      }
+      gGlow.assign(select(is(2), base.mul(mood.lamps), vec3(0)));
       gN.assign(ground.toView(ground.bump(N, select(stone, rock.mul(0.16).add(fine.mul(0.06)), select(is(3), fine.mul(0.02), float(0))))));
     }
     gOcc.assign(occ.mul(mix(vis.z, float(1), smoothstep(0, 5, positionGeometry.y))));
@@ -122,7 +127,7 @@ function material(ground, things, leafy) {
 }
 
 /** ¿Llega el sol a este punto? Recorre el relieve hacia el sol. */
-function sunVisible(track, x, y, z) {
+function sunVisible(track, SUN, x, y, z) {
   const k = 1 / Math.hypot(SUN.x, SUN.z), dx = SUN.x * k, dz = SUN.z * k, up = SUN.y * k;
   let open = 1;
   for (let d = 6; d < 420; d += 5 + d * 0.03) {
@@ -135,7 +140,7 @@ function sunVisible(track, x, y, z) {
 }
 
 export function createScenery(track, ground, things) {
-  const place = placement(track), group = new THREE.Group(), solid = material(ground, things, false), leafy = material(ground, things, true);
+  const SUN = sunOf(ground.mood), place = placement(track), group = new THREE.Group(), solid = material(ground, things, false), leafy = material(ground, things, true);
   const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), P = new THREE.Vector3(), S = new THREE.Vector3(), E = new THREE.Euler(0, 0, 0, 'YXZ'), C = new THREE.Color();
   const r = rng(303);
 
@@ -154,8 +159,8 @@ export function createScenery(track, ground, things) {
       const t = TINTS[id];
       C.set(o.color || (t ? t[o.tint % t.length] : '#f7efe2')).toArray(tint, i * 4);
       tint[i * 4 + 3] = o.w ?? r();
-      vis[i * 3] = still ? sunVisible(track, o.x, o.y + 0.8, o.z) : 1;
-      vis[i * 3 + 1] = still ? sunVisible(track, o.x, o.y + top * o.s, o.z) : 1;
+      vis[i * 3] = still ? sunVisible(track, SUN, o.x, o.y + 0.8, o.z) : 1;
+      vis[i * 3 + 1] = still ? sunVisible(track, SUN, o.x, o.y + top * o.s, o.z) : 1;
       vis[i * 3 + 2] = 0.72;
     });
     g.setAttribute('itint', new THREE.InstancedBufferAttribute(tint, 4));
@@ -183,5 +188,5 @@ export function createScenery(track, ground, things) {
   const boats = { list: place.sailboat, mesh: build('sailboat', place.sailboat, { still: false }) };
   const buoys = build('buoy', track.buoys.map((b) => ({ x: b.x, y: 0, z: b.z, yaw: 0, s: 1, tint: 0, tilt: 0, color: b.side > 0 ? '#ef3d2a' : '#ffc21f', w: b.side > 0 ? 1 : 2 })), { still: false });
   buoys.castShadow = true;
-  return { group, buoys, boats };
+  return { group, buoys, boats, lighthouse: place.lighthouse[0] };
 }

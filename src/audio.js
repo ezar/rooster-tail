@@ -1,5 +1,5 @@
 import { clamp } from './sim/util.js';
-import { echo, engineLoop, LAYERS, mallet, RATE, shoreLoop, slap, sprayLoop, waterLoop, windLoop } from './dsp.js';
+import { echo, engineLoop, LAYERS, mallet, rainLoop, RATE, shoreLoop, slap, sprayLoop, thunder, waterLoop, windLoop } from './dsp.js';
 
 const NOTES = [196, 294, 392, 587, 740, 784, 880, 988, 1175];
 const VOLUME = 0.8;
@@ -17,13 +17,28 @@ export class Audio {
     };
   }
 
+  /** Lluvia y truenos: solo se generan si se corre bajo la tormenta. */
+  setStorm(on) {
+    this.stormy = on;
+    if (on && !this.stormData) this.stormData = { rain: rainLoop(), thunder: [thunder(3), thunder(8)] };
+    this.#loadStorm();
+  }
+  #loadStorm() {
+    if (!this.ctx || !this.stormData || this.rain) return;
+    this.rain = this.#loop(this.load(this.stormData.rain));
+    this.buf.thunder = this.stormData.thunder.map((d) => this.load(d));
+  }
+  thunder(k) {
+    if (this.ctx && this.stormy && this.buf.thunder) this.#play(this.buf.thunder, 0.3 + k * 0.6, 0.35, 0.8 + k * 0.25);
+  }
+
   start(ctx) {
     if (this.ctx) return this.ctx.resume?.();
     const AC = globalThis.AudioContext || globalThis.webkitAudioContext;
     if (!ctx && !AC) return;
     this.prepare();
     const c = (this.ctx = ctx || new AC()), D = this.data;
-    const load = (...ch) => {
+    const load = this.load = (...ch) => {
       const b = c.createBuffer(ch.length, ch[0].length, RATE);
       ch.forEach((d, i) => b.copyToChannel(d, i));
       return b;
@@ -49,6 +64,7 @@ export class Audio {
     this.wind = this.#loop(load(D.wind));
     this.shore = this.#loop(load(D.shore));
     this.vy = this.lastSlap = this.at = 0;
+    this.#loadStorm();
     this.data = null; // ya están copiadas en la tarjeta de sonido
   }
 
@@ -127,7 +143,9 @@ export class Audio {
     set(this.water.lp.frequency, 700 + v * 3800 + turn * 3000);
     set(this.water.s.playbackRate, 0.8 + v * 0.35);
     set(this.spray.g.gain, k * s.wet * (0.06 + 0.22 * v * s.throttle + turn * 0.3 + (s.boosting ? 0.2 : 0)) * Math.min(1, v * 3), 0.09);
-    set(this.wind.g.gain, k * v ** 2 * (0.14 + (1 - s.wet) * 0.5), 0.12);
+    const gale = this.stormy ? 0.13 + 0.05 * Math.sin(t * 0.7) * Math.sin(t * 0.31) : 0;
+    set(this.wind.g.gain, k * (gale + v ** 2 * (0.14 + (1 - s.wet) * 0.5)), 0.12);
+    if (this.rain) set(this.rain.g.gain, k * (this.stormy ? 0.24 : 0), 0.3);
     set(this.wind.s.playbackRate, 0.8 + v * 0.5, 0.2);
     set(this.shore.g.gain, k * 0.5 * (1 - 0.6 * Math.min(1, v)), 0.4);
 

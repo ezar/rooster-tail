@@ -1,15 +1,17 @@
-"""Luz horneada de la cala. python light.py escena.json → assets/luz.webp (R sol, G cielo) y relieve.webp (pendientes finas)."""
+"""Luz horneada de un circuito. python light.py escena.json → assets/luz[-circuito].webp (R sol, G cielo) y relieve[-circuito].webp (pendientes finas)."""
 import sys, json, time
 import numpy as np
 from PIL import Image
 from scipy.ndimage import zoom, gaussian_filter
 from common import *
-from cove import K, SUN, place, relief, terrain
+from cove import K, place, relief, sun_of, terrain
 
 t0 = time.time()
 log = lambda *a: print(f'[luz {time.time() - t0:.0f}s]', *a, flush=True)
 D = json.load(open(sys.argv[1]))
 w, h, c = D['w'], D['h'], D['c']
+SUN = sun_of(D)
+LIGHT, RELIEF = (f'{OUT}/{k}{"" if D["id"] == "cala" else "-" + D["id"]}.webp' for k in ('luz', 'relieve'))
 
 H, Z2, det = relief(D)
 hh, ww = Z2.shape
@@ -17,8 +19,8 @@ ny, nx = np.gradient(Z2 - zoom(H, K, order=1)[:hh, :ww], c / K)      # lo que fa
 gm = np.clip(np.stack([nx, ny], -1) / 3 + 0.5, 0, 1)
 size = (2048, 2048 * (hh - 1) // (ww - 1))
 im = np.dstack([gm, np.clip(0.5 + det / 6, 0, 1)])
-Image.fromarray((im * 255).astype(np.uint8)).resize(size, Image.LANCZOS).save(OUT + '/relieve.webp', quality=84, method=6)
-log('relieve', os.path.getsize(OUT + '/relieve.webp') // 1024, 'KB', size)
+Image.fromarray((im * 255).astype(np.uint8)).resize(size, Image.LANCZOS).save(RELIEF, quality=84, method=6)
+log('relieve', os.path.getsize(RELIEF) // 1024, 'KB', size)
 
 # --- escena: terreno (con el mar a cota 0) y objetos en su sitio
 bpy.ops.wm.open_mainfile(filepath=f'{HERE}/escena.blend')
@@ -87,5 +89,5 @@ log('sol', round(float(sun.mean()), 3), round(float(sun.max()), 3))
 ao = bake('ao', 5)
 log('ao', round(float(ao.mean()), 3))
 sun, ao = gaussian_filter(np.clip(sun, 0, 1), 0.6), gaussian_filter(np.clip(ao, 0, 1), 0.9)
-Image.fromarray((np.dstack([sun, ao, ao * 0]) * 255).astype(np.uint8)).save(OUT + '/luz.webp', quality=86, method=6)
-log('fin', os.path.getsize(OUT + '/luz.webp') // 1024, 'KB')
+Image.fromarray((np.dstack([sun, ao, ao * 0]) * 255).astype(np.uint8)).save(LIGHT, quality=86, method=6)
+log('fin', os.path.getsize(LIGHT) // 1024, 'KB')

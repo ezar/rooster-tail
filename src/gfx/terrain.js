@@ -2,7 +2,6 @@ import * as THREE from 'three/webgpu';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { HALF_WIDTH, WALL } from '../sim/track.js';
 import { fbm, rng } from '../sim/util.js';
-import { waveHeight } from '../sim/waves.js';
 import { createLand } from './ground.js';
 import { createScenery } from './scenery.js';
 
@@ -105,7 +104,7 @@ function arrowTexture() {
 export function createWorld(track, ground, things) {
   const g = new THREE.Group();
   g.add(createLand(track, ground), farIsles(), startArch(track));
-  const { group, buoys: bodies, boats } = createScenery(track, ground, things);
+  const { group, buoys: bodies, boats, lighthouse } = createScenery(track, ground, things);
   g.add(group);
   const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), P = new THREE.Vector3(), E = new THREE.Euler(), ONE = new THREE.Vector3(1, 1, 1);
 
@@ -133,7 +132,7 @@ export function createWorld(track, ground, things) {
   const float_ = track.buoys.map(() => ({ y: 0, v: 0, a: 0, b: 0, va: 0, vb: 0 }));
   let last = null;
   return {
-    group: g,
+    group: g, lighthouse,
     update(t, nextGate, height) {
       const n = track.buoys.length, dt = last === null ? 0 : Math.min(0.05, Math.max(0, t - last));
       const fresh = last === null || t < last;
@@ -164,7 +163,7 @@ export function createWorld(track, ground, things) {
       floats.instanceMatrix.needsUpdate = true;
       boats.list.forEach((o, i) => {
         E.set(Math.sin(t * 0.9 + i * 2) * 0.05, o.yaw, Math.sin(t * 0.7 + i) * 0.06, 'YXZ');
-        boats.mesh.setMatrixAt(i, M.compose(P.set(o.x, waveHeight(o.x, o.z, t) * 0.7 - 0.15, o.z), Q.setFromEuler(E), ONE));
+        boats.mesh.setMatrixAt(i, M.compose(P.set(o.x, track.sea.height(o.x, o.z, t) * 0.7 - 0.15, o.z), Q.setFromEuler(E), ONE));
       });
       E.order = 'XYZ';
       boats.mesh.instanceMatrix.needsUpdate = true;

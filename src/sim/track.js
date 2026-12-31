@@ -1,25 +1,18 @@
-import { clamp, fbm, lerp, smoothstep } from './util.js';
+import { COURSES } from './courses.js';
+import { clamp, lerp, smoothstep } from './util.js';
 
-/** Circuito «Cala Brava»: vuelta en torno a una isla, con el lado norte abierto al mar. */
-const POINTS = [
-  [30, 182], [-60, 186], [-160, 172], [-255, 118], [-305, 20], [-285, -85], [-205, -152], [-105, -148],
-  [-28, -92], [42, -48], [120, -70], [185, -128], [270, -122], [318, -40], [304, 58], [232, 124], [130, 160],
-];
 export const HALF_WIDTH = 30;
 export const WALL = HALF_WIDTH + 8;
 const STEP = 2;
-
-// s: fracción de vuelta; lat: posición lateral (+ derecha); side: +1 se pasa por su derecha, -1 por su izquierda.
-const BUOYS = [
-  [0.075, 7, -1], [0.13, -7, 1], [0.185, 8, -1], [0.25, 3, 1], [0.31, -10, -1], [0.365, -3, 1], [0.43, -4, -1],
-  [0.485, 11, -1], [0.54, -2, 1], [0.6, 8, -1], [0.66, -13, -1], [0.72, 0, -1], [0.78, -13, 1], [0.835, 6, 1], [0.89, -13, -1], [0.945, 10, 1],
-];
 
 const catmull = (a, b, c, d, t) =>
   0.5 * (2 * b + (c - a) * t + (2 * a - 5 * b + 4 * c - d) * t * t + (3 * b - a - 3 * c + d) * t * t * t);
 
 export class Track {
-  constructor() {
+  constructor(course = COURSES.cala) {
+    this.course = course;
+    this.sea = course.sea;
+    const POINTS = course.points;
     const raw = [];
     const n = POINTS.length;
     for (let i = 0; i < n; i++) {
@@ -48,7 +41,7 @@ export class Track {
       p.tx = (b.x - a.x) / l;
       p.tz = (b.z - a.z) / l;
     });
-    this.buoys = BUOYS.map(([f, lat, side]) => {
+    this.buoys = course.buoys.map(([f, lat, side]) => {
       const s = f * this.length;
       return { s, lat, side, ...this.at(s, lat), hit: 0 };
     });
@@ -130,17 +123,6 @@ export class Track {
 
   /** Altura del terreno en metros; negativa = bajo el agua. La costa empieza pasado WALL. */
   ground(x, z) {
-    const d = this.distance(x, z) - WALL - 1;
-    const isle = this.inside(x, z);
-    // Fuera del bucle, el norte queda abierto al mar.
-    const open = isle ? 1 : smoothstep(-70, 40, z + (Math.abs(x) - 300) * 0.25);
-    if (d < 0) return lerp(-9, Math.max(-9, d * 0.35 - 0.2), open);
-    const n = fbm(x * 0.014 + 5, z * 0.014 + 9, 5);
-    const ridge = Math.abs(fbm(x * 0.03, z * 0.03, 4) - 0.5) * 2;
-    const beach = Math.min(d, 9) * 0.13;
-    const rise = smoothstep(7, isle ? 60 : 130, d - (n - 0.5) * 22);
-    const top = isle ? 34 : 62;
-    const h = beach + rise * top * (0.25 + n * 1.1) + rise * ridge * 9;
-    return lerp(-9, h, open);
+    return this.course.shape(x, z, this.distance(x, z) - WALL - 1, this.inside(x, z));
   }
 }

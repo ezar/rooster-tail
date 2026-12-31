@@ -1,20 +1,26 @@
 import * as THREE from 'three/webgpu';
 import {
-  Discard, Fn, cameraViewMatrix, dFdx, dFdy, float, mix, normalWorldGeometry, positionView, positionWorld, property, smoothstep, texture, vec2, vec3, vec4,
+  Discard, Fn, cameraViewMatrix, dFdx, dFdy, float, luminance, mix, normalWorldGeometry, positionView, positionWorld, property, smoothstep, texture, time, vec2, vec3, vec4,
 } from 'three/tsl';
-import lightMap from '../../assets/luz.webp?inline';
-import reliefMap from '../../assets/relieve.webp?inline';
+import lightCala from '../../assets/luz.webp?inline';
+import reliefCala from '../../assets/relieve.webp?inline';
+import lightTrueno from '../../assets/luz-trueno.webp?inline';
+import reliefTrueno from '../../assets/relieve-trueno.webp?inline';
 import soilMap from '../../assets/suelo.webp?inline';
 import waterMap from '../../assets/agua.webp?inline';
 import { image } from './models.js';
+import { MOODS } from './moods.js';
+
+const BAKED = { cala: [lightCala, reliefCala], trueno: [lightTrueno, reliefTrueno] };
+let shared; // suelo y agua: las mismas texturas en todos los circuitos
 
 const C = (h) => vec3(...new THREE.Color(h).toArray());
 
 /** Texturas del terreno y luz horneada en Blender, más las funciones de sombreado que comparten suelo, rocas y agua. */
 export async function loadGround(track, light = false) {
-  const [lit, relief, soil, water] = await Promise.all([
-    image(lightMap), image(reliefMap, light ? 1024 : 0), image(soilMap, light ? 512 : 0), image(waterMap, light ? 512 : 0),
-  ]);
+  const [lightMap, reliefMap] = BAKED[track.course.id], mood = MOODS[track.course.id];
+  shared ||= Promise.all([image(soilMap, light ? 512 : 0), image(waterMap, light ? 512 : 0)]);
+  const [lit, relief, [soil, water]] = await Promise.all([image(lightMap), image(reliefMap, light ? 1024 : 0), shared]);
   for (const t of [soil, water]) t.wrapS = t.wrapT = THREE.RepeatWrapping;
   const { x0, z0, c, nx, nz } = track.field;
   const uvOf = (p) => p.sub(vec2(x0, z0)).div(vec2((nx - 1) * c, (nz - 1) * c));
@@ -22,7 +28,11 @@ export async function loadGround(track, light = false) {
   const outside = (u) => u.x.lessThan(0).or(u.x.greaterThan(1)).or(u.y.lessThan(0)).or(u.y.greaterThan(1));
   const light2 = Fn(([p]) => {
     const u = uvOf(p).toVar();
-    return outside(u).select(vec2(1), texture(lit, u).level(0).rg);
+    const v = outside(u).select(vec2(1), texture(lit, u).level(0).rg);
+    if (!mood.clouds) return v;
+    // Claros que corren con el viento: el sol solo pasa a ratos
+    const gap = smoothstep(0.4, 0.62, texture(water, p.div(560).sub(vec2(time.mul(0.011), time.mul(0.013)))).level(2).b);
+    return vec2(v.x.mul(gap.mul(0.9).add(0.1)), v.y);
   });
   /** Altura de la roca vista desde los tres ejes. */
   const rockAt = (p, n, scale) => {
@@ -37,7 +47,7 @@ export async function loadGround(track, light = false) {
     return N.mul(det.abs().max(1e-6)).sub(grad).normalize();
   };
   return {
-    soil, water, relief, uvOf, light2, rockAt, bump, light,
+    mood, soil, water, relief, uvOf, light2, rockAt, bump, light,
     sunAt: (p) => light2(p).x,
     toView: (n) => cameraViewMatrix.mul(vec4(n, 0)).xyz.normalize(),
   };
@@ -104,10 +114,13 @@ export function createLand(track, ground) {
     // Arena mojada junto al agua
     const wet = smoothstep(0.75, 0.15, P.y).toVar();
     col.mulAssign(mix(float(1), float(0.5), wet));
+    if (ground.mood.soak) { // empapado y sin sol cálido: más oscuro y con menos color
+      col.assign(mix(col, vec3(luminance(col)), wRock.mul(0.35).add(0.2)).mul(mix(mix(vec3(0.5, 0.57, 0.55), vec3(0.42, 0.49, 0.55), wRock), vec3(0.42, 0.45, 0.46), wSand)));
+    }
 
     const height = mix(mix(scrubT.mul(0.34), rock.mul(0.5).add(fine.mul(0.12)), wRock), sandT.mul(mix(float(0.035), float(0.006), wet)).mul(smoothstep(60, 12, positionView.z.negate())), wSand);
     gN.assign(ground.toView(ground.bump(N1, height)));
-    gRough.assign(mix(float(0.95), float(0.55), wet));
+    gRough.assign(mix(ground.mood.soak ? smoothstep(6, 45, positionView.z.negate()).mul(0.3).add(0.66) : float(0.95), float(0.55), wet));
     gOcc.assign(ground.light2(P.xz).y.mul(scrubT.mul(wRock.oneMinus()).mul(wSand.oneMinus()).mul(0.35).add(0.75)).clamp(0, 1));
     return col;
   })();

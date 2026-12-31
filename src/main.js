@@ -13,6 +13,7 @@ import { Hud } from './hud.js';
 import { Input } from './input.js';
 import { FixedLoop } from './loop.js';
 import { Race } from './sim/race.js';
+import { COURSES } from './sim/courses.js';
 import { MODELS } from './sim/ski.js';
 import { Track } from './sim/track.js';
 import { fmt, Records } from './storage.js';
@@ -37,8 +38,10 @@ async function boot() {
   await Promise.all(['italic 700', '600', '500'].map((w) => document.fonts.load(`${w} 40px "Barlow Condensed"`))).catch(() => {});
   await new Promise((r) => setTimeout(r, 30)); // deja pintar la pantalla de carga
   await new Promise((r) => setTimeout(r));
-  const track = new Track(), records = new Records(), input = new Input(), audio = new Audio(), hud = new Hud(track), loop = new FixedLoop();
+  let track = new Track(COURSES[params.get('circuito')] || COURSES.cala);
+  const tracks = { [track.course.id]: track }, records = new Records(), input = new Input(), audio = new Audio(), hud = new Hud(track), loop = new FixedLoop();
   audio.prepare();
+  audio.setStorm(track.course.id === 'trueno');
   let gfx;
   try {
     gfx = await createScene($('view'), track, { light: matchMedia('(pointer: coarse)').matches, forceWebGL: params.has('webgl') || session((s) => s.getItem(SAFE)) === '1' });
@@ -63,21 +66,26 @@ async function boot() {
   };
   addEventListener('touchstart', () => input.touch.active || useTouch(), { passive: true });
 
-  let race, mode = 'menu', model = 'equilibrada', paused = false, resultsAt = 0;
+  gfx.onThunder = (k) => mode === 'race' && !paused && audio.thunder(k);
+
+  let first = true, switching = false, race, mode = 'menu', model = 'equilibrada', paused = false, resultsAt = 0;
   const show = (id) => ['menu', 'hud', 'pause', 'results'].forEach((s) => ($(s).hidden = s !== id && !(s === 'hud' && id === 'pause')), ($('pad').hidden = id !== 'hud' || !input.touch.active));
 
+  // Cala Brava conserva las claves de siempre para no perder récords guardados
+  const kind = (k) => (track.course.id === 'cala' ? k : `${track.course.id}.${k}`);
   function menu() {
     mode = 'menu';
     paused = false;
     race = new Race({ model, track });
     gfx.setRace(race);
     gfx.setMode('menu');
-    const t = records.best('race'), l = records.best('lap');
+    const t = records.best(kind('race')), l = records.best(kind('lap'));
     $('best').textContent = t ? `Tu mejor carrera: ${fmt(t)}. Mejor vuelta: ${fmt(l)}` : '';
     show('menu');
     $('start').focus({ preventScroll: true });
   }
   function start(autopilot = false) {
+    if (switching) return;
     mode = 'race';
     paused = false;
     resultsAt = 0;
@@ -114,10 +122,51 @@ async function boot() {
     const b = document.createElement('button');
     b.dataset.id = m.id;
     b.setAttribute('role', 'radio');
-    b.innerHTML = `<img src="${PHOTO[m.id]}" alt=""><b>${m.name}</b>${m.kind}`;
+    b.innerHTML = `<img src="${PHOTO[m.id]}" alt=""><b>${m.name}</b><span>${m.kind}</span>`;
     b.onclick = () => pick(m.id);
     $('skis').append(b);
   }
+
+  // --- selector de circuito
+  const drawCourse = () => {
+    $('lead').textContent = track.course.lead;
+    for (const b of $('courses').children) b.setAttribute('aria-checked', b.dataset.id === track.course.id);
+  };
+  async function pickCourse(id) {
+    if (switching || id === track.course.id) return;
+    switching = true;
+    $('loadText').textContent = `Preparando ${COURSES[id].name}…`;
+    $('loading').classList.remove('done');
+    await new Promise((r) => setTimeout(r, 60)); // deja pintar el aviso
+    const before = track;
+    try {
+      track = tracks[id] ||= new Track(COURSES[id]);
+      audio.setStorm(id === 'trueno');
+      await gfx.setCourse(track);
+    } catch (e) {
+      console.error(e);
+      track = before;
+      audio.setStorm(track.course.id === 'trueno');
+      await gfx.setCourse(track);
+    }
+    hud.setTrack(track);
+    drawCourse();
+    switching = false;
+    first = true;
+    menu();
+  }
+  const courseIds = Object.keys(COURSES);
+  const nextCourse = (d) => pickCourse(courseIds[(courseIds.indexOf(track.course.id) + d + courseIds.length) % courseIds.length]);
+  for (const c of Object.values(COURSES)) {
+    const b = document.createElement('button');
+    b.dataset.id = c.id;
+    b.setAttribute('role', 'radio');
+    b.innerHTML = `<b>${c.name}</b><span>${c.kind}</span>`;
+    b.onclick = () => pickCourse(c.id);
+    $('courses').append(b);
+  }
+  drawCourse();
+
   $('start').onclick = $('again').onclick = $('restart').onclick = () => start();
   $('resume').onclick = () => pause(false);
   $('quit').onclick = $('back').onclick = menu;
@@ -129,7 +178,10 @@ async function boot() {
     if (e.code === 'KeyM' && !e.repeat) return void (hud.say(audio.toggle() ? 'Sonido apagado' : 'Sonido encendido'));
     if (mode === 'menu') {
       const d = { ArrowRight: 1, ArrowLeft: -1, KeyD: 1, KeyA: -1 }[e.code];
+      if (switching) return;
       if (d) pick(ids[(ids.indexOf(model) + d + ids.length) % ids.length]);
+      const c = { ArrowDown: 1, ArrowUp: -1, KeyS: 1, KeyW: -1 }[e.code];
+      if (c && !e.repeat) e.preventDefault(), nextCourse(c);
       return;
     }
     if ((e.code === 'Escape' || e.code === 'KeyP') && !e.repeat) return pause(!paused);
@@ -167,9 +219,11 @@ async function boot() {
   }
 
   function frame(dt) {
+    if (switching) return;
     const pad = Input.pad(), hit = input.pressed(pad);
     if (mode === 'menu') {
       if (hit[14] || hit[15]) pick(ids[(ids.indexOf(model) + (hit[15] ? 1 : -1) + ids.length) % ids.length]);
+      if (hit[12] || hit[13]) return void nextCourse(hit[13] ? 1 : -1);
       if (hit[0]) start();
     } else {
       if (hit[9]) pause(!paused);
@@ -196,10 +250,10 @@ async function boot() {
       const p = race.player;
       let record = false;
       if (!race.autopilot) {
-        record = records.submit('race', p.finish);
-        records.submit('lap', Math.min(...p.laps));
+        record = records.submit(kind('race'), p.finish);
+        records.submit(kind('lap'), Math.min(...p.laps));
       }
-      hud.results(race, record, records.best('race'));
+      hud.results(race, record, records.best(kind('race')));
       show('results');
       $('again').focus();
     }
@@ -210,17 +264,17 @@ async function boot() {
 
   pick(model);
   if (params.has('auto')) start(true);
-  let last = performance.now(), first = true;
+  let last = performance.now();
   gfx.renderer.setAnimationLoop((now) => {
     const dt = Math.max(0, (now - last) / 1000);
     last = now;
     watchPerf(dt);
     if (!globalThis.__manual) frame(dt);
-    if (first) {
+    if (first && !switching) {
       first = false;
       $('loading').classList.add('done');
     }
   });
-  globalThis.__game = { frame, start, get race() { return race; }, gfx, input, get mode() { return mode; }, get paused() { return paused; } };
+  globalThis.__game = { frame, start, pickCourse, get track() { return track; }, get race() { return race; }, gfx, input, get mode() { return mode; }, get paused() { return paused; } };
 }
 boot();

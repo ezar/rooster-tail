@@ -4,14 +4,15 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Rooster Tail: carreras de motos de agua</title>
-<meta name="claude:search" content="Juego arcade de carreras de motos de agua en 3D, en español. Se compite a dos vueltas contra cinco rivales en una cala mediterránea al atardecer, saltando olas y rodeando boyas. Se maneja con teclado, mando o controles táctiles en el móvil. Jet ski racing game, similar in spirit to Wave Race or Rapid Tide.">
+<meta name="claude:search" content="Juego arcade de carreras de motos de agua en 3D, en español. Se compite a dos vueltas contra cinco rivales en dos circuitos (una cala mediterránea al atardecer y un cabo en plena tormenta), saltando olas y rodeando boyas. Se maneja con teclado, mando o controles táctiles en el móvil. Jet ski racing game, similar in spirit to Wave Race or Rapid Tide.">
 </head>
 <body>
 <canvas id="view"></canvas>
 
 <section id="menu" hidden>
   <h1>Rooster Tail</h1>
-  <p class="lead">Dos vueltas a Cala Brava. Cinco rivales. El mar decide el resto.</p>
+  <p class="lead" id="lead"></p>
+  <div id="courses" role="radiogroup" aria-label="Elige circuito"></div>
   <div id="skis" role="radiogroup" aria-label="Elige moto"></div>
   <dl id="stats"></dl>
   <button id="start" class="go">Correr</button>
@@ -51,7 +52,7 @@
   <h2>En pausa</h2>
   <button id="resume" class="go">Seguir</button>
   <button id="restart">Reiniciar carrera</button>
-  <button id="quit">Cambiar de moto</button>
+  <button id="quit">Cambiar de moto o circuito</button>
 </section>
 
 <section id="results" class="sheet" hidden>
@@ -59,7 +60,7 @@
   <ol id="table"></ol>
   <p id="record"></p>
   <button id="again" class="go">Otra carrera</button>
-  <button id="back">Cambiar de moto</button>
+  <button id="back">Cambiar de moto o circuito</button>
 </section>
 
 <div id="loading"><h1>Rooster Tail</h1><p id="loadText">Preparando el mar…</p></div>

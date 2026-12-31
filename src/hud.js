@@ -6,11 +6,15 @@ const set = (el, v) => el.textContent !== v && (el.textContent = v);
 
 export class Hud {
   constructor(track) {
+    this.map = $('map').getContext('2d');
+    this.setTrack(track);
+  }
+
+  setTrack(track) {
     this.track = track;
     const xs = track.pts.map((p) => p.x), zs = track.pts.map((p) => p.z);
     const x0 = Math.min(...xs), x1 = Math.max(...xs), z0 = Math.min(...zs), z1 = Math.max(...zs);
     const k = Math.min(280 / (x1 - x0), 220 / (z1 - z0));
-    this.map = $('map').getContext('2d');
     this.xy = (x, z) => [160 + (x - (x0 + x1) / 2) * k, 130 + (z - (z0 + z1) / 2) * k];
     this.path = new Path2D();
     track.pts.forEach((p, i) => i % 4 || this.path[i ? 'lineTo' : 'moveTo'](...this.xy(p.x, p.z)));

@@ -1,10 +1,10 @@
 import * as THREE from 'three/webgpu';
-import { equirectUV, fog, float, normalize, pass, positionView, positionWorld, cameraPosition, texture, vec3 } from 'three/tsl';
+import { equirectUV, fog, float, normalize, pass, positionView, positionWorld, cameraPosition, texture, uniform, vec3 } from 'three/tsl';
 import { createLens } from './lens.js';
 import { bloom } from 'three/addons/tsl/display/BloomNode.js';
 import { clamp, lerp, wrapAngle } from '../sim/util.js';
 import { CRASH_TIME } from '../sim/ski.js';
-import { bakeSky, createSkyDome, SUN } from './sky.js';
+import { bakeSky, createSkyDome, sunOf } from './sky.js';
 import { createWater } from './water.js';
 import { createWorld } from './terrain.js';
 import { SkiVisual } from './skiModel.js';
@@ -12,6 +12,7 @@ import { loadGround } from './ground.js';
 import { loadModels } from './models.js';
 import { loadThings } from './scenery.js';
 import { Spray } from './spray.js';
+import { createStorm } from './storm.js';
 
 export const LIVERY = {
   Nerea: ['#1f7a8c', '#f7e8d0', '#20343f'],
@@ -23,59 +24,90 @@ export const LIVERY = {
 };
 const MIRROR_LAYER = 1; // objetos excluidos del reflejo plano (agua, cielo, partículas)
 
-export async function createScene(canvas, track, { forceWebGL = false, light = false } = {}) {
+export async function createScene(canvas, first, { forceWebGL = false, light = false } = {}) {
   const renderer = new THREE.WebGPURenderer({ canvas, antialias: false, forceWebGL, powerPreference: 'high-performance' });
   await renderer.init();
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 0.95;
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFShadowMap;
 
-  const [models, ground, things] = await Promise.all([loadModels(light), loadGround(track, light), loadThings(light)]);
-  models.sunAt = ground.sunAt;
-  const scene = new THREE.Scene();
+  const [models, things] = await Promise.all([loadModels(light), loadThings(light)]);
   const camera = new THREE.PerspectiveCamera(62, 1, 0.15, 6000);
   camera.layers.enable(MIRROR_LAYER);
-  const skyTex = bakeSky();
-  scene.environment = skyTex;
-  scene.environmentIntensity = 1.05;
-  const viewDir = normalize(positionWorld.sub(cameraPosition));
-  const haze = texture(skyTex, equirectUV(normalize(vec3(viewDir.x, 0.03, viewDir.z)))).level(3).rgb;
-  const amount = float(1).sub(positionView.length().mul(-0.00085).exp()).pow(1.6);
-  scene.fogNode = fog(haze, amount);
-
-  const dome = createSkyDome(skyTex);
   const mirrorRT = new THREE.RenderTarget(16, 16, { type: THREE.HalfFloatType, samples: 4 });
-  const water = createWater(track, skyTex, mirrorRT.texture, ground);
-  const world = createWorld(track, ground, things);
-  const spray = new Spray();
-  for (const o of [dome, water.mesh, spray.mesh]) {
-    o.layers.set(MIRROR_LAYER);
-    scene.add(o);
-  }
-  scene.add(world.group);
+  const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  let onThunder = null;
 
-  const sun = new THREE.DirectionalLight('#ffb27a', 4.2);
-  sun.castShadow = true;
-  sun.shadow.mapSize.set(2048, 2048);
-  Object.assign(sun.shadow.camera, { left: -24, right: 24, top: 24, bottom: -24, near: 1, far: 320 });
-  sun.shadow.bias = -0.0003;
-  sun.shadow.normalBias = 0.022;
-  sun.shadow.radius = 2.2;
-  scene.add(sun, sun.target);
-  // Relleno suave desde la bahía para que las motos no queden a contraluz total.
-  const fill = new THREE.DirectionalLight('#b9c6f2', 1.9);
-  fill.position.set(0.4, 0.7, 1);
-  scene.add(fill);
-  // Rebote del mar turquesa y de la arena sobre las partes bajas
-  scene.add(new THREE.HemisphereLight('#c9b6d6', '#2f7f86', 0.55));
+  /** Todo lo que cambia de un circuito a otro: cielo, luces, terreno, agua y tiempo. */
+  async function build(track) {
+    const ground = await loadGround(track, light), { mood } = ground, dir = sunOf(mood), flash = uniform(0);
+    const scene = new THREE.Scene(), skyTex = bakeSky(mood);
+    scene.environment = skyTex;
+    scene.environmentIntensity = mood.env;
+    const viewDir = normalize(positionWorld.sub(cameraPosition));
+    const haze = texture(skyTex, equirectUV(normalize(vec3(viewDir.x, 0.03, viewDir.z)))).level(3).rgb.mul(flash.mul(1.4).add(1));
+    const amount = float(1).sub(positionView.length().mul(-mood.fog).exp()).pow(1.6);
+    scene.fogNode = fog(haze, amount);
+
+    const dome = createSkyDome(skyTex, mood, flash);
+    const water = createWater(track, skyTex, mirrorRT.texture, ground, flash);
+    const world = createWorld(track, ground, things);
+    const spray = new Spray(mood);
+    for (const o of [dome, water.mesh, spray.mesh]) {
+      o.layers.set(MIRROR_LAYER);
+      scene.add(o);
+    }
+    scene.add(world.group);
+
+    const sun = new THREE.DirectionalLight(...mood.key);
+    sun.castShadow = true;
+    sun.shadow.mapSize.set(2048, 2048);
+    Object.assign(sun.shadow.camera, { left: -24, right: 24, top: 24, bottom: -24, near: 1, far: 320 });
+    sun.shadow.bias = -0.0003;
+    sun.shadow.normalBias = 0.022;
+    sun.shadow.radius = 2.2;
+    scene.add(sun, sun.target);
+    // Relleno suave desde la bahía para que las motos no queden a contraluz total.
+    const fill = new THREE.DirectionalLight(...mood.fill);
+    fill.position.set(0.4, 0.7, 1);
+    // Rebote del mar y de la arena sobre las partes bajas
+    const bounce = new THREE.HemisphereLight(...mood.bounce);
+    scene.add(fill, bounce);
+    let storm = null;
+    if (mood.rain) {
+      storm = createStorm({ light, lighthouse: world.lighthouse, flash, calm, onThunder: (k) => onThunder?.(k) });
+      storm.group.traverse((o) => o.layers.set(MIRROR_LAYER));
+      scene.add(storm.group);
+    }
+    return { mood, dir, scene, dome, water, world, spray, sun, bounce, flash, storm, sunAt: ground.sunAt };
+  }
+
+  const stages = new Map();
+  let stage = await build(first);
+  stages.set(first.course.id, stage);
 
   const pipeline = new THREE.RenderPipeline(renderer);
-  const scenePass = pass(scene, camera, { samples: 4 });
+  const scenePass = pass(stage.scene, camera, { samples: 4 });
   const color = scenePass.getTextureNode();
   const glow = bloom(color, 0.32, 0.55, 1.15);
-  const lens = createLens(color, glow, SUN);
+  const lens = createLens(color, glow);
   pipeline.outputNode = lens.full;
+
+  function enter(next) {
+    if (race) clearRace();
+    stage = next;
+    models.sunAt = stage.sunAt;
+    scenePass.scene = stage.scene;
+    renderer.toneMappingExposure = stage.mood.exposure;
+    lens.setMood(stage.mood, stage.dir);
+    stage.water.useRefl.value = S.quality > 0 ? 1 : 0;
+  }
+  /** Cambia de circuito. La primera vez lo construye; después queda guardado. */
+  async function setCourse(track) {
+    const { id } = track.course;
+    if (!stages.has(id)) stages.set(id, await build(track));
+    enter(stages.get(id));
+  }
 
   const mirrorCam = new THREE.PerspectiveCamera();
   const clear = new THREE.Color(0, 0, 0);
@@ -96,7 +128,7 @@ export async function createScene(canvas, track, { forceWebGL = false, light = f
     renderer.toneMapping = THREE.NoToneMapping;
     renderer.setRenderTarget(mirrorRT);
     renderer.setClearColor(clear, 0);
-    renderer.render(scene, mirrorCam);
+    renderer.render(stage.scene, mirrorCam);
     renderer.setRenderTarget(null);
     renderer.toneMapping = tm;
   }
@@ -105,18 +137,22 @@ export async function createScene(canvas, track, { forceWebGL = false, light = f
   const cam = { pos: new THREE.Vector3(), look: new THREE.Vector3(), yaw: 0, fov: 62, shake: 0, roll: 0, ready: false };
   const S = { quality: 2, mode: 'menu', orbit: 0 };
 
-  function setRace(next) {
+  function clearRace() {
     for (const v of visuals) {
-      scene.remove(v.root, v.rider);
+      stage.scene.remove(v.root, v.rider);
       v.dispose();
     }
+    visuals = [];
+  }
+  function setRace(next) {
+    clearRace();
     race = next;
     visuals = race.racers.map((r) => {
       const v = new SkiVisual(models, r.base.id, ...LIVERY[r.name]);
-      scene.add(v.root);
+      stage.scene.add(v.root);
       return v;
     });
-    spray.clear();
+    stage.spray.clear();
     cam.ready = false;
   }
 
@@ -131,7 +167,7 @@ export async function createScene(canvas, track, { forceWebGL = false, light = f
   }
   function setQuality(q) {
     S.quality = clamp(q, 0, 2);
-    water.useRefl.value = S.quality > 0 ? 1 : 0;
+    stage.water.useRefl.value = S.quality > 0 ? 1 : 0;
     pipeline.outputNode = S.quality > 0 ? lens.full : lens.light;
     pipeline.needsUpdate = true;
     resize();
@@ -148,7 +184,7 @@ export async function createScene(canvas, track, { forceWebGL = false, light = f
       // Cola de gallo del chorro
       const k = s.throttle * (0.5 + v / 40) * (s.boosting ? 1.6 : 1);
       for (let i = count(230 * k); i > 0; i--)
-        spray.emit(st.x - sy * 1.9 + R(0.15), st.y + 0.05, st.z - cy * 1.9 + R(0.15), s.vx * 0.5 - sy * 5 + R(0.9) + cy * s.steer * 3, 2.8 + Math.random() * 3.6 * k, s.vz * 0.5 - cy * 5 + R(0.9) - sy * s.steer * 3, 0.26 + Math.random() * 0.42, 0.45 + Math.random() * 0.45, 0.8);
+        stage.spray.emit(st.x - sy * 1.9 + R(0.15), st.y + 0.05, st.z - cy * 1.9 + R(0.15), s.vx * 0.5 - sy * 5 + R(0.9) + cy * s.steer * 3, 2.8 + Math.random() * 3.6 * k, s.vz * 0.5 - cy * 5 + R(0.9) - sy * s.steer * 3, 0.26 + Math.random() * 0.42, 0.45 + Math.random() * 0.45, 0.8);
     }
     if (s.wet > 0.1 && v > 7) {
       // Láminas laterales: más fuertes en la banda interior del giro
@@ -156,16 +192,25 @@ export async function createScene(canvas, track, { forceWebGL = false, light = f
         const lean = clamp(st.roll * side * 1.8, 0, 1);
         for (let i = count((60 + 190 * lean) * Math.min(1, v / 24)); i > 0; i--) {
           const l = 0.2 + Math.random() * 0.9, o = 2.4 + Math.random() * 2.2 + lean * 3;
-          spray.emit(st.x + sy * l - cy * side * 0.6, st.y + 0.02, st.z + cy * l + sy * side * 0.6, s.vx * 0.72 - cy * side * o, 1 + Math.random() * (1.5 + lean * 2.4), s.vz * 0.72 + sy * side * o, 0.2 + Math.random() * 0.36, 0.35 + Math.random() * 0.4, 0.75);
+          stage.spray.emit(st.x + sy * l - cy * side * 0.6, st.y + 0.02, st.z + cy * l + sy * side * 0.6, s.vx * 0.72 - cy * side * o, 1 + Math.random() * (1.5 + lean * 2.4), s.vz * 0.72 + sy * side * o, 0.2 + Math.random() * 0.36, 0.35 + Math.random() * 0.4, 0.75);
         }
       }
+    }
+  }
+  /** El viento arranca rociones de las crestas altas. */
+  function spindrift(dt, t) {
+    const { sea } = race.track, p = camera.position;
+    for (let i = Math.floor(420 * dt + Math.random()); i > 0; i--) {
+      const a = Math.random() * 6.283, d = 6 + Math.random() * 60, x = p.x + Math.cos(a) * d, z = p.z + Math.sin(a) * d, h = sea.height(x, z, t);
+      if (h < 1.25 || sea.height(x + sea.dir[0] * 3, z + sea.dir[1] * 3, t) > h) continue;
+      for (let k = 0; k < 3; k++) stage.spray.emit(x + R(0.8), h + 0.1, z + R(0.8), 7 + R(2), 0.8 + Math.random() * 1.6, 8.5 + R(2), 0.5 + Math.random() * 0.8, 0.5 + Math.random() * 0.6, 0.42);
     }
   }
   function burst(s, power) {
     const n = Math.min(190, 24 + power * 18);
     for (let i = 0; i < n; i++) {
       const a = Math.random() * 6.283, o = 1.5 + Math.random() * (1.5 + power * 0.5);
-      spray.emit(s.x + Math.cos(a) * 0.7, s.y, s.z + Math.sin(a) * 0.9, s.vx * 0.6 + Math.cos(a) * o, 1.2 + Math.random() * (1.4 + power * 0.42), s.vz * 0.6 + Math.sin(a) * o, 0.35 + Math.random() * 0.7, 0.45 + Math.random() * 0.55, 0.62);
+      stage.spray.emit(s.x + Math.cos(a) * 0.7, s.y, s.z + Math.sin(a) * 0.9, s.vx * 0.6 + Math.cos(a) * o, 1.2 + Math.random() * (1.4 + power * 0.42), s.vz * 0.6 + Math.sin(a) * o, 0.35 + Math.random() * 0.7, 0.45 + Math.random() * 0.55, 0.62);
     }
   }
   function onEvent(e) {
@@ -186,7 +231,7 @@ export async function createScene(canvas, track, { forceWebGL = false, light = f
         // El piloto sale despedido y espera flotando hasta volver a subir.
         v.fallen = { p: new THREE.Vector3(st.x, st.y + 0.9, st.z), v: new THREE.Vector3(s.vx * 0.5 + Math.cos(st.yaw) * side, 4.5, s.vz * 0.5 - Math.sin(st.yaw) * side), a: 0, side: Math.sign(side) };
         v.root.remove(v.rider);
-        scene.add(v.rider);
+        stage.scene.add(v.rider);
         v.rider.rotation.set(0, st.yaw, 0);
       }
       const f = v.fallen, h = race.world.height(f.p.x, f.p.z), left = s.crashed / CRASH_TIME;
@@ -210,7 +255,7 @@ export async function createScene(canvas, track, { forceWebGL = false, light = f
       v.rider.rotation.x = f.a;
     } else if (v.fallen) {
       v.fallen = null;
-      scene.remove(v.rider);
+      stage.scene.remove(v.rider);
       v.root.add(v.rider);
       v.rider.position.set(0, 0, 0);
       v.rider.rotation.set(0, 0, 0);
@@ -264,6 +309,7 @@ export async function createScene(canvas, track, { forceWebGL = false, light = f
 
   const st = { x: 0, y: 0, z: 0, yaw: 0, pitch: 0, roll: 0 };
   function frame(alpha, dt) {
+    const { sun, dome, water, world, spray, storm } = stage;
     const t = lerp(race.prevTime, race.time, alpha);
     let mine;
     race.racers.forEach((r, i) => {
@@ -283,19 +329,29 @@ export async function createScene(canvas, track, { forceWebGL = false, light = f
     updateCamera(mine, mine.s, dt);
     const fwd = S.mode === 'menu' ? 0 : 14;
     sun.target.position.set(mine.x + Math.sin(cam.yaw) * fwd, 0, mine.z + Math.cos(cam.yaw) * fwd);
-    sun.position.copy(sun.target.position).addScaledVector(SUN, 150);
+    sun.position.copy(sun.target.position).addScaledVector(stage.dir, 150);
     dome.position.copy(camera.position);
     water.update(t, camera.position.x, camera.position.z, race.wake);
     world.update(t, race.phase === 'finished' || S.mode === 'menu' ? -1 : race.player.gate, race.world.height);
+    if (storm) {
+      storm.update(dt, t, camera);
+      stage.bounce.intensity = stage.mood.bounce[2] + stage.flash.value * 3;
+      if (dt > 0) spindrift(dt, t);
+    }
     lens.update(camera, S.mode === 'menu' ? 0 : dt, race);
     if (S.quality > 0) renderMirror();
     pipeline.render();
   }
 
+  enter(stage);
   resize();
   addEventListener('resize', resize);
   return {
-    renderer, camera, spray, state: S, setRace, frame, onEvent, setQuality,
+    renderer, camera, state: S, setRace, setCourse,
+    get spray() { return stage.spray; },
+    get stage() { return stage; },
+    set onThunder(f) { onThunder = f; },
+     frame, onEvent, setQuality,
     backend: renderer.backend.isWebGPUBackend ? 'WebGPU' : 'WebGL2',
     setMode(m) {
       S.mode = m;

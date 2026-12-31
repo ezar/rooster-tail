@@ -3,7 +3,9 @@ import { Fn, float, floor, fract, hash, luminance, mix, screenUV, uniform, vec2,
 import { clamp } from '../sim/util.js';
 
 /** Acabado de cámara: rayos de sol, gotas en el objetivo, viñeta y color. `light` prescinde de lo caro. */
-export function createLens(color, glow, SUN) {
+export function createLens(color, glow) {
+  const SUN = new THREE.Vector3(0, 0, -1), tone = uniform(new THREE.Vector3(1, 1, 1));
+  let rain = 0;
   const sun = uniform(new THREE.Vector2()), rays = uniform(0), wet = uniform(0), aspect = uniform(1), slide = uniform(0);
 
   // Gotas: rejilla con una gota posible por celda; actúan como lentes diminutas.
@@ -35,7 +37,7 @@ export function createLens(color, glow, SUN) {
       const s = halo.sample(uv.add(step.mul(i + 0.5)).clamp(0.001, 0.999)).rgb;
       acc.addAssign(s.min(1.2).mul(0.94 ** i));
     }
-    return grade(base.add(acc.mul(rays).mul(vec3(1, 0.78, 0.52))), screenUV);
+    return grade(base.add(acc.mul(rays).mul(tone)), screenUV);
   })();
   const light = grade(color.rgb.add(glow.rgb), screenUV);
 
@@ -43,6 +45,12 @@ export function createLens(color, glow, SUN) {
   let amount = 0;
   return {
     full, light,
+    setMood(mood, dir) {
+      SUN.copy(dir);
+      tone.value.set(...mood.rays);
+      rain = mood.rain;
+      amount = 0;
+    },
     splash: (k) => (amount = Math.min(1, amount + k)),
     update(camera, dt, race) {
       aspect.value = camera.aspect;
@@ -57,7 +65,7 @@ export function createLens(color, glow, SUN) {
         const dx = r.ski.x - me.x, dz = r.ski.z - me.z, d = Math.hypot(dx, dz);
         if (d < 9 && dx * me.vx + dz * me.vz > 0 && r.ski.speed > 9) amount = Math.min(0.75, amount + dt * 0.9);
       }
-      amount = Math.max(0, amount - dt * 0.34);
+      amount = Math.max(dt ? rain * 0.3 : 0, amount - dt * 0.34); // con lluvia nunca queda seco
       wet.value = amount;
       slide.value += dt;
     },
