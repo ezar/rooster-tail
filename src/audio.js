@@ -42,7 +42,7 @@ export class Audio {
     this.room.buffer = load(...D.echo);
     this.room.connect(this.master);
 
-    this.me = this.#engine(engines, 0.74, 1);
+    this.me = this.#engine(engines, 0.98, 1);
     this.rivals = [this.#engine(engines, 0.4, 0.93), this.#engine(engines, 0.4, 1.06)];
     this.water = this.#loop(load(D.water));
     this.spray = this.#loop(load(D.spray));
@@ -100,8 +100,8 @@ export class Audio {
       s.playbackRate.setTargetAtTime(clamp((rpm / LAYERS[i]) * e.tune * doppler, 0.5, 2), t, 0.025);
     });
     const far = e === this.me ? 1 : gain;
-    e.lp.frequency.setTargetAtTime((650 + thr * 2900 + v * 900 + (1 - load) * 1500) * (0.3 + 0.7 * far), t, 0.05);
-    e.out.gain.setTargetAtTime(e.vol * gain * (0.42 + thr * 0.58) * cut, t, cut < 1 ? 0.004 : 0.03);
+    e.lp.frequency.setTargetAtTime((1100 + thr * 3200 + v * 900 + (1 - load) * 1500) * (0.3 + 0.7 * far), t, 0.05);
+    e.out.gain.setTargetAtTime(e.vol * gain * (0.55 + thr * 0.45) * cut, t, cut < 1 ? 0.004 : 0.03);
     e.pan.pan.setTargetAtTime(pan, t, 0.08);
   }
 
@@ -123,11 +123,11 @@ export class Audio {
     }
 
     const set = (p, val, tc = 0.06) => p.setTargetAtTime(val, t, tc), turn = Math.min(1, Math.abs(s.yawV) * Math.abs(s.roll) * 1.6);
-    set(this.water.g.gain, k * s.wet * v * (0.6 + turn * 0.7));
+    set(this.water.g.gain, k * s.wet * v * (0.32 + turn * 0.4));
     set(this.water.lp.frequency, 700 + v * 3800 + turn * 3000);
     set(this.water.s.playbackRate, 0.8 + v * 0.35);
-    set(this.spray.g.gain, k * s.wet * (0.12 + 0.5 * v * s.throttle + turn * 0.5 + (s.boosting ? 0.35 : 0)) * Math.min(1, v * 3), 0.09);
-    set(this.wind.g.gain, k * v ** 2 * (0.35 + (1 - s.wet) * 0.75), 0.12);
+    set(this.spray.g.gain, k * s.wet * (0.06 + 0.22 * v * s.throttle + turn * 0.3 + (s.boosting ? 0.2 : 0)) * Math.min(1, v * 3), 0.09);
+    set(this.wind.g.gain, k * v ** 2 * (0.14 + (1 - s.wet) * 0.5), 0.12);
     set(this.wind.s.playbackRate, 0.8 + v * 0.5, 0.2);
     set(this.shore.g.gain, k * 0.5 * (1 - 0.6 * Math.min(1, v)), 0.4);
 
