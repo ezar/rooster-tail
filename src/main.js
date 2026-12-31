@@ -197,6 +197,8 @@ async function boot() {
     }
   });
   addEventListener('keyup', (e) => input.key(e.code, false));
+  // El móvil para el sonido tras una llamada o al cambiar de aplicación: cualquier toque lo recupera
+  for (const e of ['touchend', 'click', 'keydown']) addEventListener(e, () => audio.wake(), { capture: true, passive: true });
   addEventListener('blur', () => (releaseAll(), pause(true)));
   document.addEventListener('visibilitychange', () => document.hidden && pause(true));
 

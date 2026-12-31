@@ -33,7 +33,11 @@ export class Audio {
   }
 
   start(ctx) {
-    if (this.ctx) return this.ctx.resume?.();
+    if (this.ctx) return this.wake();
+    // En iPhone, el interruptor de silencio calla la web salvo que se declare como reproducción (música, juegos)
+    try {
+      if (globalThis.navigator?.audioSession) navigator.audioSession.type = 'playback';
+    } catch { /* navegador sin esta opción */ }
     const AC = globalThis.AudioContext || globalThis.webkitAudioContext;
     if (!ctx && !AC) return;
     this.prepare();
@@ -69,6 +73,12 @@ export class Audio {
     this.vy = this.lastSlap = this.at = 0;
     this.#loadStorm();
     this.data = null; // ya están copiadas en la tarjeta de sonido
+    this.wake();
+  }
+
+  /** Reanuda el sonido si el sistema lo ha parado (llamada, bloqueo, otra aplicación). Debe llamarse desde un toque o una tecla. */
+  wake() {
+    if (this.ctx && this.ctx.state !== 'running' && this.ctx.state !== 'closed') this.ctx.resume?.()?.catch?.(() => {});
   }
 
   #gain(v) {

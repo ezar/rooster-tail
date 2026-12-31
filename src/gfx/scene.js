@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu';
-import { equirectUV, fog, float, normalize, pass, positionView, positionWorld, cameraPosition, texture, uniform, vec3 } from 'three/tsl';
+import { equirectUV, fog, float, normalize, pass, positionView, positionWorld, cameraPosition, texture, uniform, vec3, vec4 } from 'three/tsl';
 import { createLens } from './lens.js';
 import { bloom } from 'three/addons/tsl/display/BloomNode.js';
 import { clamp, lerp, wrapAngle } from '../sim/util.js';
@@ -22,6 +22,9 @@ export const LIVERY = {
   Unai: ['#23242c', '#e8e2d6', '#3a3b44'],
   Tú: ['#f2482f', '#fff1dc', '#1d2230'],
 };
+/** Color sin valores inválidos ni desbordados. */
+const safe = (c) => vec4(c.rgb.equal(c.rgb).all().select(c.rgb.clamp(0, 24), vec3(0)), 1);
+
 const MIRROR_LAYER = 1; // objetos excluidos del reflejo plano (agua, cielo, partículas)
 
 export async function createScene(canvas, first, { forceWebGL = false, light = false } = {}) {
@@ -90,7 +93,8 @@ export async function createScene(canvas, first, { forceWebGL = false, light = f
   const pipeline = new THREE.RenderPipeline(renderer);
   const scenePass = pass(stage.scene, camera, { samples: 4 });
   const color = scenePass.getTextureNode();
-  const glow = bloom(color, 0.32, 0.55, 1.15);
+  // Un solo píxel inválido o desbordado se extendería en bloques al difuminarlo (en móviles pasa antes)
+  const glow = bloom(safe(color), 0.32, 0.55, 1.15);
   const lens = createLens(color, glow);
   pipeline.outputNode = lens.full;
 

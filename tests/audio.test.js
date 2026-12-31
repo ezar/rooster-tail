@@ -37,3 +37,23 @@ for (const rate of [44100, 48000, 96000]) test(`el motor suena con la tarjeta de
   const [ir] = a.room.buffer.data, sum = Math.sqrt(ir.reduce((s, v) => s + v * v, 0) * (rate / 44100));
   assert.ok(Math.abs(ir.length / rate - 1.5) < 0.01 && sum > 0.3 && sum < 1.1, `${sum}`);
 });
+
+test('el sonido se pide como reproducción y vuelve tras una interrupción del sistema', () => {
+  const old = Object.getOwnPropertyDescriptor(globalThis, 'navigator'), session = { type: 'auto' };
+  Object.defineProperty(globalThis, 'navigator', { value: { audioSession: session }, configurable: true });
+  try {
+    const a = new Audio(), ctx = Object.assign(fake(48000), { state: 'suspended', calls: 0, resume() { this.calls++; this.state = 'running'; return Promise.resolve(); } });
+    a.wake(); // antes de empezar no hace nada
+    a.start(ctx);
+    assert.equal(session.type, 'playback');
+    assert.equal(ctx.state, 'running');
+    a.wake();
+    assert.equal(ctx.calls, 1);
+    ctx.state = 'interrupted'; // así lo llama Safari tras una llamada
+    a.wake();
+    assert.equal(ctx.state, 'running');
+  } finally {
+    if (old) Object.defineProperty(globalThis, 'navigator', old);
+    else delete globalThis.navigator;
+  }
+});

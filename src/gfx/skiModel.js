@@ -1,6 +1,6 @@
 import * as THREE from 'three/webgpu';
 import { clamp } from '../sim/util.js';
-import { Fn, attribute, float, mix, mx_noise_float, normalMap, positionGeometry, positionWorld, select, texture, uniform, uv, vec2, vec3 } from 'three/tsl';
+import { Fn, attribute, float, mix, mx_noise_float, normalMap, output, positionGeometry, positionWorld, select, texture, uniform, uv, vec2, vec3, vec4 } from 'three/tsl';
 
 const v3 = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
 const A = v3(), B = v3(), X = v3(), Y = v3(), Z = v3();
@@ -45,6 +45,8 @@ function finish(model, main, accent, suit, { sunAt, beads }, soaked, span) {
   // Bajo la sombra horneada de la isla la moto pierde sol, pero nunca del todo: tiene que seguir leyéndose
   if (sunAt) m.receivedShadowNode = Fn(([shadow]) => shadow.mul(mix(float(0.42), float(1), sunAt(positionWorld.xz))));
   m.envMapIntensity = 1;
+  // Un reflejo del sol en una gota puede dar un píxel cientos de veces más brillante que el propio sol: el resplandor lo volvería una mancha
+  m.outputNode = vec4(output.rgb.min(9), output.a);
   return m;
 }
 
