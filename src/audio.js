@@ -1,132 +1,199 @@
-/** Sonido sintetizado con Web Audio: motor, agua, viento y efectos. Sin archivos. */
+import { clamp } from './sim/util.js';
+import { echo, engineLoop, LAYERS, mallet, RATE, shoreLoop, slap, sprayLoop, waterLoop, windLoop } from './dsp.js';
+
+const NOTES = [196, 294, 392, 587, 740, 784, 880, 988, 1175];
+const VOLUME = 0.8;
+
+/** Motor, agua, viento y golpes. Las muestras se generan al cargar (dsp.js); aquí se mezclan según la carrera. */
 export class Audio {
   muted = false;
 
-  start() {
+  /** Genera las muestras durante la carga, para que el primer toque no dé un tirón. */
+  prepare() {
+    this.data ||= {
+      engine: LAYERS.map((r) => engineLoop(r)), water: waterLoop(), spray: sprayLoop(), wind: windLoop(), shore: shoreLoop(),
+      small: [1, 2, 3, 4, 5].map((k) => slap(0.05, k * 10)), mid: [1, 2, 3].map((k) => slap(0.4, k * 13)), big: [1, 2].map((k) => slap(1, k * 17)),
+      notes: Object.fromEntries(NOTES.map((f) => [f, mallet(f)])), echo: [echo(1), echo(2)],
+    };
+  }
+
+  start(ctx) {
     if (this.ctx) return this.ctx.resume?.();
     const AC = globalThis.AudioContext || globalThis.webkitAudioContext;
-    if (!AC) return;
-    const c = (this.ctx = new AC());
-    this.master = c.createGain();
-    this.master.gain.value = this.muted ? 0 : 0.7;
+    if (!ctx && !AC) return;
+    this.prepare();
+    const c = (this.ctx = ctx || new AC()), D = this.data;
+    const load = (...ch) => {
+      const b = c.createBuffer(ch.length, ch[0].length, RATE);
+      ch.forEach((d, i) => b.copyToChannel(d, i));
+      return b;
+    };
+    this.buf = { small: D.small.map((d) => load(d)), mid: D.mid.map((d) => load(d)), big: D.big.map((d) => load(d)), notes: Object.fromEntries(Object.entries(D.notes).map(([f, d]) => [f, load(d)])) };
+    const engines = D.engine.map((d) => load(d));
+    this.master = this.#gain(this.muted ? 0 : VOLUME);
     const comp = c.createDynamicsCompressor();
+    comp.threshold.value = -14;
+    comp.ratio.value = 3;
+    comp.attack.value = 0.008;
+    comp.release.value = 0.2;
     this.master.connect(comp).connect(c.destination);
+    this.room = c.createConvolver();
+    this.room.normalize = false;
+    this.room.buffer = load(...D.echo);
+    this.room.connect(this.master);
 
-    const len = c.sampleRate * 2, buf = c.createBuffer(1, len, c.sampleRate), d = buf.getChannelData(0);
-    for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
-    this.noise = buf;
-    this.me = this.#engine(0.2);
-    this.rival = this.#engine(0.12);
-    this.water = this.#hiss('bandpass', 900, 0.5);
-    this.wind = this.#hiss('highpass', 2600, 0.3);
-    this.turbo = this.#hiss('bandpass', 1500, 1.4);
+    this.me = this.#engine(engines, 0.74, 1);
+    this.rivals = [this.#engine(engines, 0.4, 0.93), this.#engine(engines, 0.4, 1.06)];
+    this.water = this.#loop(load(D.water));
+    this.spray = this.#loop(load(D.spray));
+    this.wind = this.#loop(load(D.wind));
+    this.shore = this.#loop(load(D.shore));
+    this.vy = this.lastSlap = this.at = 0;
+    this.data = null; // ya están copiadas en la tarjeta de sonido
   }
 
-  #engine(level) {
-    const c = this.ctx, out = c.createGain(), lp = c.createBiquadFilter(), ws = c.createWaveShaper(), pan = c.createStereoPanner();
-    out.gain.value = 0;
-    lp.type = 'lowpass';
-    lp.Q.value = 2;
-    ws.curve = Float32Array.from({ length: 257 }, (_, i) => Math.tanh(((i - 128) / 128) * 2.6));
-    const osc = [['sawtooth', 1, 0.5], ['square', 0.5, 0.35], ['sawtooth', 2.01, 0.18]].map(([type, ratio, g]) => {
-      const o = c.createOscillator(), a = c.createGain();
-      o.type = type;
-      a.gain.value = g;
-      o.connect(a).connect(ws);
-      o.start();
-      return { o, ratio };
-    });
-    ws.connect(lp).connect(out).connect(pan).connect(this.master);
-    return { out, lp, osc, pan, level };
+  #gain(v) {
+    const g = this.ctx.createGain();
+    g.gain.value = v;
+    return g;
   }
 
-  #hiss(type, f, q) {
-    const c = this.ctx, s = c.createBufferSource(), b = c.createBiquadFilter(), g = c.createGain();
-    s.buffer = this.noise;
+  #loop(buffer) {
+    const c = this.ctx, s = c.createBufferSource(), lp = c.createBiquadFilter(), g = this.#gain(0);
+    s.buffer = buffer;
     s.loop = true;
-    b.type = type;
-    b.frequency.value = f;
-    b.Q.value = q;
-    g.gain.value = 0;
-    s.connect(b).connect(g).connect(this.master);
-    s.start();
-    return { b, g };
+    lp.frequency.value = 9000;
+    s.connect(lp).connect(g).connect(this.master);
+    s.start(0, Math.random());
+    return { s, lp, g };
   }
 
-  #setEngine(e, ski, gain, pan) {
-    const t = this.ctx.currentTime, free = ski.jet < 0.3 ? 1.28 : 1; // sin agua en el chorro el motor se embala
-    const rpm = (52 + ski.throttle * 62 + ski.speed * 2.1) * free * (ski.boosting ? 1.12 : 1);
-    for (const { o, ratio } of e.osc) o.frequency.setTargetAtTime(rpm * ratio, t, 0.05);
-    e.lp.frequency.setTargetAtTime(350 + ski.throttle * 1300 + ski.speed * 26, t, 0.06);
-    e.out.gain.setTargetAtTime(e.level * gain * (0.45 + ski.throttle * 0.55), t, 0.07);
-    e.pan.pan.setTargetAtTime(pan, t, 0.1);
+  #engine(buffers, vol, tune) {
+    const c = this.ctx, out = this.#gain(0), lp = c.createBiquadFilter(), pan = c.createStereoPanner();
+    lp.Q.value = 0.5;
+    const layers = buffers.map((buffer) => {
+      const s = c.createBufferSource(), g = this.#gain(0);
+      s.buffer = buffer;
+      s.loop = true;
+      s.connect(g).connect(lp);
+      s.start(0, Math.random());
+      return { s, g };
+    });
+    lp.connect(out).connect(pan).connect(this.master);
+    return { layers, lp, out, pan, vol, tune, rpm: 1700, drift: 0, dist: null, ski: null };
+  }
+
+  /** Régimen con inercia: cuesta subir con carga, se dispara sin agua en la turbina y corta al llegar al límite. */
+  #drive(e, ski, gain, pan, dt, doppler = 1) {
+    const t = this.ctx.currentTime, load = clamp(ski.jet, 0, 1), thr = ski.throttle, v = Math.min(1.1, ski.speed / ski.model.vmax);
+    const wet = 1700 + thr * (2300 + 2900 * v) + v * 500 + (ski.boosting ? 750 : 0), dry = 1900 + thr * 6500;
+    const want = wet * load + dry * (1 - load);
+    e.rpm += (want - e.rpm) * (1 - Math.exp(-dt / (want > e.rpm ? 0.2 - 0.12 * (1 - load) : 0.3)));
+    e.drift = e.drift * 0.93 + (Math.random() - 0.5) * 0.012;
+    let cut = 1;
+    if (e.rpm > 7900 && Math.sin(t * 95) > 0.1) cut = 0.45;
+    const rpm = clamp(e.rpm * (1 + e.drift), 1400, 8400), x = Math.log(rpm);
+    e.layers.forEach(({ s, g }, i) => {
+      const l = Math.log(LAYERS[i]), lo = i ? Math.log(LAYERS[i - 1]) : -9, hi = i < 5 ? Math.log(LAYERS[i + 1]) : 99;
+      const w = x < l ? clamp((x - lo) / (l - lo), 0, 1) : clamp((hi - x) / (hi - l), 0, 1);
+      g.gain.setTargetAtTime(Math.sin((w * Math.PI) / 2), t, 0.025);
+      s.playbackRate.setTargetAtTime(clamp((rpm / LAYERS[i]) * e.tune * doppler, 0.5, 2), t, 0.025);
+    });
+    const far = e === this.me ? 1 : gain;
+    e.lp.frequency.setTargetAtTime((650 + thr * 2900 + v * 900 + (1 - load) * 1500) * (0.3 + 0.7 * far), t, 0.05);
+    e.out.gain.setTargetAtTime(e.vol * gain * (0.42 + thr * 0.58) * cut, t, cut < 1 ? 0.004 : 0.03);
+    e.pan.pan.setTargetAtTime(pan, t, 0.08);
   }
 
   update(race, quiet) {
     if (!this.ctx) return;
-    const t = this.ctx.currentTime, s = race.player.ski, k = quiet ? 0 : 1;
-    this.#setEngine(this.me, s, k, 0);
-    let near = null, best = 1e9;
-    for (const r of race.racers) {
-      if (r.isPlayer) continue;
-      const d = Math.hypot(r.ski.x - s.x, r.ski.z - s.z);
-      if (d < best) (best = d), (near = r.ski);
+    const t = this.ctx.currentTime, s = race.player.ski, k = quiet ? 0 : 1, dt = clamp(t - this.at, 0, 0.1), v = Math.min(1.1, s.speed / 28);
+    this.at = t;
+    this.#drive(this.me, s, k, 0, dt);
+    const near = race.racers.filter((r) => !r.isPlayer).map((r) => ({ ski: r.ski, d: Math.hypot(r.ski.x - s.x, r.ski.z - s.z) })).sort((a, b) => a.d - b.d);
+    // Cada canal sigue a su rival mientras siga entre los cercanos; así no salta el sonido de uno a otro
+    const two = near.slice(0, 2), free = two.filter((n) => !this.rivals.some((e) => e.ski === n.ski));
+    for (const e of this.rivals) {
+      let n = two.find((q) => q.ski === e.ski);
+      if (!n) (n = free.shift()), (e.ski = n.ski), (e.dist = null);
+      const right = (n.ski.x - s.x) * -Math.cos(s.yaw) + (n.ski.z - s.z) * Math.sin(s.yaw);
+      const away = e.dist === null || dt < 1e-3 ? 0 : clamp((n.d - e.dist) / dt, -40, 40);
+      e.dist = n.d;
+      this.#drive(e, n.ski, k * Math.max(0, 1 - n.d / 65) ** 2, clamp(right / 11, -0.85, 0.85), dt, 343 / (343 + away));
     }
-    const right = (near.x - s.x) * -Math.cos(s.yaw) + (near.z - s.z) * Math.sin(s.yaw);
-    this.#setEngine(this.rival, near, k * Math.max(0, 1 - best / 45) ** 1.5, Math.max(-0.8, Math.min(0.8, right / 12)));
-    this.water.g.gain.setTargetAtTime(k * s.wet * Math.min(1, s.speed / 26) * 0.24, t, 0.05);
-    this.water.b.frequency.setTargetAtTime(650 + s.speed * 28 + Math.abs(s.yawV) * 500, t, 0.08);
-    this.wind.g.gain.setTargetAtTime(k * (1 - s.wet) * Math.min(1, s.speed / 26) * 0.11, t, 0.06);
-    this.turbo.g.gain.setTargetAtTime(k * (s.boosting ? 0.16 : 0), t, 0.08);
+
+    const set = (p, val, tc = 0.06) => p.setTargetAtTime(val, t, tc), turn = Math.min(1, Math.abs(s.yawV) * Math.abs(s.roll) * 1.6);
+    set(this.water.g.gain, k * s.wet * v * (0.6 + turn * 0.7));
+    set(this.water.lp.frequency, 700 + v * 3800 + turn * 3000);
+    set(this.water.s.playbackRate, 0.8 + v * 0.35);
+    set(this.spray.g.gain, k * s.wet * (0.12 + 0.5 * v * s.throttle + turn * 0.5 + (s.boosting ? 0.35 : 0)) * Math.min(1, v * 3), 0.09);
+    set(this.wind.g.gain, k * v ** 2 * (0.35 + (1 - s.wet) * 0.75), 0.12);
+    set(this.wind.s.playbackRate, 0.8 + v * 0.5, 0.2);
+    set(this.shore.g.gain, k * 0.5 * (1 - 0.6 * Math.min(1, v)), 0.4);
+
+    // Cachetes del casco en el rizado: suenan cuando el agua frena la caída de golpe
+    const hit = s.vy - this.vy;
+    this.vy = s.vy;
+    if (k && s.wet > 0.2 && s.speed > 7 && s.crashed <= 0 && hit > 0.7 && t - this.lastSlap > 0.13) {
+      this.lastSlap = t;
+      this.#play(hit > 2.6 ? this.buf.mid : this.buf.small, Math.min(0.55, 0.1 + hit * 0.13), 0.12);
+    }
   }
 
-  #burst(f, dur, gain, q = 0.7) {
-    const c = this.ctx, t = c.currentTime, s = c.createBufferSource(), b = c.createBiquadFilter(), g = c.createGain();
-    s.buffer = this.noise;
-    b.type = 'bandpass';
-    b.Q.value = q;
-    b.frequency.setValueAtTime(f * 1.8, t);
-    b.frequency.exponentialRampToValueAtTime(f * 0.5, t + dur);
-    g.gain.setValueAtTime(gain, t);
-    g.gain.exponentialRampToValueAtTime(0.001, t + dur);
-    s.connect(b).connect(g).connect(this.master);
-    s.start(t, Math.random(), dur);
+  /** Reproduce una variante al azar, con tono y volumen algo distintos cada vez. */
+  #play(list, gain, wet = 0.2, rate = 1, delay = 0) {
+    const c = this.ctx, s = c.createBufferSource(), g = this.#gain(gain * (0.88 + Math.random() * 0.24));
+    s.buffer = list[Math.floor(Math.random() * list.length)];
+    s.playbackRate.value = rate * (0.92 + Math.random() * 0.16);
+    s.connect(g).connect(this.master);
+    if (wet) g.connect(this.#send(wet));
+    s.start(c.currentTime + delay);
+    s.onended = () => g.disconnect();
   }
-
-  #tone(f, dur, gain, delay = 0, type = 'triangle') {
-    const c = this.ctx, t = c.currentTime + delay, o = c.createOscillator(), g = c.createGain();
-    o.type = type;
-    o.frequency.value = f;
-    g.gain.setValueAtTime(0.0001, t);
-    g.gain.exponentialRampToValueAtTime(gain, t + 0.012);
-    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-    o.connect(g).connect(this.master);
-    o.start(t);
-    o.stop(t + dur + 0.02);
+  #send(v) {
+    const g = this.#gain(v);
+    g.connect(this.room);
+    return g;
+  }
+  #notes(gain, step, ...f) {
+    f.forEach((q, i) => {
+      const s = this.ctx.createBufferSource(), g = this.#gain(gain);
+      s.buffer = this.buf.notes[q];
+      s.connect(g).connect(this.master);
+      g.connect(this.#send(0.5));
+      s.start(this.ctx.currentTime + i * step);
+      s.onended = () => g.disconnect();
+    });
   }
 
   event(e) {
     if (!this.ctx) return;
-    if (e.type === 'count') return this.#tone(392, 0.22, 0.3);
-    if (e.type === 'go') return this.#tone(784, 0.6, 0.35);
+    if (e.type === 'count') return this.#notes(0.4, 0, 392);
+    if (e.type === 'go') return this.#notes(0.45, 0, 392, 784);
     if (!e.racer?.isPlayer) return;
-    const seq = (...n) => n.forEach((f, i) => this.#tone(f, 0.22, 0.2, i * 0.075));
+    const { mid, big } = this.buf;
     switch (e.type) {
-      case 'land': this.#burst(520, 0.45, Math.min(0.55, 0.12 + e.impact * 0.045)); if (e.good && e.airT > 0.7) seq(659, 880); break;
-      case 'trick': seq(587, 740, 988); break;
-      case 'crash': this.#burst(380, 0.9, 0.7); break;
-      case 'bump': this.#burst(190, 0.2, 0.5, 1.2); break;
-      case 'gate': e.close ? seq(740, 1109) : this.#tone(740, 0.14, 0.12); break;
-      case 'miss': this.#tone(196, 0.4, 0.22, 0, 'sawtooth'); this.#tone(147, 0.5, 0.22, 0.13, 'sawtooth'); break;
-      case 'wakejump': seq(880, 1175); break;
-      case 'lap': seq(587, 740, 880); break;
-      case 'finish': seq(587, 740, 880, 1175, 1480); break;
+      case 'land':
+        this.lastSlap = this.ctx.currentTime;
+        this.#play(e.impact > 6 ? big : mid, clamp(0.2 + e.impact * 0.06, 0, 0.9), 0.3, 1.12 - clamp(e.impact, 0, 12) * 0.02);
+        if (e.good && e.airT > 0.7) this.#notes(0.22, 0.08, 587, 880);
+        break;
+      case 'dig': this.#play(big, 0.6, 0.25, 0.85); break;
+      case 'hop': this.#play(mid, 0.25, 0.1, 1.25); break;
+      case 'trick': this.#notes(0.26, 0.08, 587, 740, 988); break;
+      case 'crash': this.#play(big, 0.95, 0.4, 0.8); this.#play(big, 0.5, 0.4, 1.1, 0.16); break;
+      case 'bump': this.#play(mid, 0.6, 0.15, 0.7); break;
+      case 'gate': e.close ? this.#notes(0.24, 0.08, 740, 1175) : this.#notes(0.17, 0, 740); break;
+      case 'miss': this.#notes(0.34, 0.14, 294, 196); break;
+      case 'wakejump': this.#notes(0.22, 0.08, 880, 1175); break;
+      case 'lap': this.#notes(0.28, 0.09, 587, 740, 880); break;
+      case 'finish': this.#notes(0.32, 0.11, 587, 740, 880, 1175); break;
     }
   }
 
   toggle() {
     this.muted = !this.muted;
-    if (this.ctx) this.master.gain.setTargetAtTime(this.muted ? 0 : 0.7, this.ctx.currentTime, 0.02);
+    if (this.ctx) this.master.gain.setTargetAtTime(this.muted ? 0 : VOLUME, this.ctx.currentTime, 0.02);
     return this.muted;
   }
 }

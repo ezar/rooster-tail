@@ -36,7 +36,9 @@ const session = (fn) => {
 async function boot() {
   await Promise.all(['italic 700', '600', '500'].map((w) => document.fonts.load(`${w} 40px "Barlow Condensed"`))).catch(() => {});
   await new Promise((r) => setTimeout(r, 30)); // deja pintar la pantalla de carga
+  await new Promise((r) => setTimeout(r));
   const track = new Track(), records = new Records(), input = new Input(), audio = new Audio(), hud = new Hud(track), loop = new FixedLoop();
+  audio.prepare();
   let gfx;
   try {
     gfx = await createScene($('view'), track, { light: matchMedia('(pointer: coarse)').matches, forceWebGL: params.has('webgl') || session((s) => s.getItem(SAFE)) === '1' });
