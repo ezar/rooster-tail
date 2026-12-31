@@ -1,5 +1,5 @@
 import { clamp } from './sim/util.js';
-import { echo, engineLoop, LAYERS, mallet, rainLoop, RATE, shoreLoop, slap, sprayLoop, thunder, waterLoop, windLoop } from './dsp.js';
+import { echo, engineLoop, LAYERS, mallet, rainLoop, RATE, resample, shoreLoop, slap, sprayLoop, thunder, waterLoop, windLoop } from './dsp.js';
 
 const NOTES = [196, 294, 392, 587, 740, 784, 880, 988, 1175];
 const VOLUME = 0.8;
@@ -54,7 +54,10 @@ export class Audio {
     this.master.connect(comp).connect(c.destination);
     this.room = c.createConvolver();
     this.room.normalize = false;
-    this.room.buffer = load(...D.echo);
+    // El eco es la única muestra que debe ir a la frecuencia de la tarjeta (casi siempre 48 kHz): si no, el navegador la rechaza
+    const ir = c.createBuffer(2, resample(D.echo[0], c.sampleRate).length, c.sampleRate);
+    D.echo.forEach((d, i) => ir.copyToChannel(resample(d, c.sampleRate), i));
+    this.room.buffer = ir;
     this.room.connect(this.master);
 
     this.me = this.#engine(engines, 0.98, 1);

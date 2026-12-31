@@ -177,6 +177,16 @@ export function echo(seed) {
   return level(filter(filter(x, 'lp', 2600, 0.6), 'hp', 180, 0.7), 0.003); // energía total cercana a 1: el eco no puede sonar más que el golpe
 }
 
+/** Pasa una muestra a otra frecuencia conservando su efecto como eco. Basta interpolar: el eco no tiene agudos. */
+export function resample(x, rate) {
+  const k = RATE / rate, y = new Float32Array(Math.round(x.length / k));
+  for (let i = 0; i < y.length; i++) {
+    const u = i * k, a = Math.min(x.length - 1, Math.floor(u)), b = Math.min(x.length - 1, a + 1);
+    y[i] = (x[a] + (x[b] - x[a]) * (u - a)) * k;
+  }
+  return y;
+}
+
 /** Lámina de madera: aviso cálido en vez de un pitido. */
 export function mallet(f) {
   const n = Math.floor(RATE * 0.9), y = new Float32Array(n), r = rng(Math.round(f));
