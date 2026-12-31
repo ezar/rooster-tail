@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu';
-import { Fn, atan, cameraPosition, cameraViewMatrix, float, floor, fract, instancedDynamicBufferAttribute, mix, normalize, positionView, select, texture, uniform, uv, varying, vec2, vec3, vec4 } from 'three/tsl';
+import { Fn, atan, cameraPosition, cameraViewMatrix, cameraWorldMatrix, float, floor, fract, instancedDynamicBufferAttribute, mix, normalize, positionView, select, texture, uniform, uv, varying, vec2, vec3, vec4 } from 'three/tsl';
 import { sunOf } from './sky.js';
 
 /** Fila del dibujo (blender/spray.py) y comportamiento de cada tipo de agua levantada. */
@@ -17,7 +17,7 @@ export class Spray {
     const N = (this.N = light ? 1800 : 3600);
     this.pos = new THREE.InstancedBufferAttribute(new Float32Array(N * 4), 4); // centro y tamaño
     this.fx = new THREE.InstancedBufferAttribute(new Float32Array(N * 4), 4); // opacidad, azar, tipo, sombra
-    this.vel = new THREE.InstancedBufferAttribute(new Float32Array(N * 4), 4); // velocidad y estirado
+    this.vel = new THREE.InstancedBufferAttribute(new Float32Array(N * 4), 4); // velocidad y altura del agua debajo (solo niebla)
     this.life = new Float32Array(N);
     this.max = new Float32Array(N).fill(1);
     this.size = new Float32Array(N);
@@ -30,11 +30,12 @@ export class Spray {
     const m = new THREE.SpriteNodeMaterial({ transparent: true, depthWrite: false });
     const fly = cameraViewMatrix.mul(vec4(q.xyz.sub(this.eye), 0)).xyz, pace = fly.xy.length();
     m.positionNode = p.xyz.add(vec3(0, p.w.mul(0.3), 0)); // apoyada en el agua, no cortada por ella
-    const long = pace.mul(q.w).clamp(0, 1.1);
+    const pull = select(f.z.lessThan(0.5), KIND[0].pull, select(f.z.lessThan(1.5), KIND[1].pull, select(f.z.lessThan(2.5), KIND[2].pull, 0)));
+    const long = pace.mul(pull).clamp(0, 1.1);
     m.scaleNode = vec2(p.w.mul(long.mul(-0.22).add(1)), p.w.mul(long.add(1)));
-    m.rotationNode = select(q.w.greaterThan(0.001).and(pace.greaterThan(0.3)), atan(fly.x.negate(), fly.y), f.y.mul(6.283));
+    m.rotationNode = select(f.z.lessThan(2.5).and(pace.greaterThan(0.3)), atan(fly.x.negate(), fly.y), f.y.mul(6.283));
 
-    const seed = varying(f.y), alpha = varying(f.x), row = varying(f.z), shade = varying(f.w);
+    const seed = varying(f.y), alpha = varying(f.x), row = varying(f.z), shade = varying(f.w), sea = varying(q.w);
     const facing = varying(normalize(p.xyz.sub(cameraPosition)).dot(uniform(sunOf(mood))));
     m.colorNode = Fn(() => {
       const flip = fract(seed.mul(17.7)).greaterThan(0.5), u = select(flip, uv().x.oneMinus(), uv().x);
@@ -46,7 +47,9 @@ export class Spray {
       const lit = tap(0).mul(toSun.oneMinus().mul(0.85).add(0.25)).add(tap(1).mul(toSun.mul(0.75).add(beam)));
       const sky = mix(float(0.62), float(1.05), uv().y).mul(tap(0).mul(0.5).add(0.72));
       const col = vec3(...mood.spray[0]).mul(sky).add(vec3(...mood.spray[1]).mul(lit).mul(shade));
-      return vec4(col, tap(2).mul(alpha).mul(positionView.z.negate().smoothstep(1.1, 3.6)));
+      // La niebla se posa sobre el agua sin cortarse contra ella
+      const above = cameraWorldMatrix.mul(vec4(positionView, 1)).y.sub(sea), settle = select(row.greaterThan(2.5), above.smoothstep(0.02, 0.6), 1);
+      return vec4(col, tap(2).mul(alpha).mul(settle).mul(positionView.z.negate().smoothstep(1.1, 3.6)));
     })();
     this.mesh = new THREE.Sprite(m);
     this.mesh.count = N;
@@ -58,7 +61,7 @@ export class Spray {
     const i = this.next;
     this.next = (i + 1) % this.N;
     this.pos.setXYZW(i, x, y, z, size * 0.5);
-    this.vel.setXYZW(i, vx, vy, vz, KIND[kind].pull);
+    this.vel.setXYZW(i, vx, vy, vz, y - 0.3);
     this.fx.setXYZW(i, 0, Math.random(), kind, shade);
     this.size[i] = size;
     this.life[i] = this.max[i] = life;
@@ -85,7 +88,8 @@ export class Spray {
       const a = 1 - this.life[i] / this.max[i];
       P[k + 3] = this.size[i] * (0.45 + K.grow * Math.sqrt(a));
       F[k] = this.dens[i] * Math.min(1, a * 14) * (1 - a) ** (t === MIST ? 1.6 : 0.9);
-      if (V[k + 1] < 0 && P[k + 1] < height(P[k], P[k + 2]) - 0.12) this.life[i] = 0;
+      if (t === MIST) V[k + 3] = height(P[k], P[k + 2]);
+      else if (V[k + 1] < 0 && P[k + 1] < height(P[k], P[k + 2]) - 0.12) this.life[i] = 0;
     }
     this.pos.needsUpdate = this.fx.needsUpdate = this.vel.needsUpdate = true;
   }

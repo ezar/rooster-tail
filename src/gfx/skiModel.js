@@ -57,6 +57,9 @@ function frame(out, p, along, hint) {
 }
 const FWD = v3(0, 0, 1), RIGHT = v3(1, 0, 0), UP = v3(0, 1, 0);
 
+/** Cuánto bajar el casco dibujado según lo que sobresale del agua (`gap`, m): asienta al planear y nunca deja la borda sumergida. */
+export const draft = (gap) => clamp(gap < 0 ? gap * 0.85 - 0.03 : gap - 0.03, -0.7, 0.09);
+
 export class SkiVisual {
   constructor(models, id, main, accent, suit) {
     this.root = new THREE.Group();
@@ -95,7 +98,7 @@ export class SkiVisual {
     this.skeleton = new THREE.Skeleton(this.bones, this.bones.map((b) => b.matrix.clone().invert()));
     this.body.bind(this.skeleton, new THREE.Matrix4());
     this.lod = 0;
-    this.lean = this.side = this.stand = this.dip = this.dipV = this.vy = this.level = this.sink = 0;
+    this.lean = this.side = this.stand = this.dip = this.dipV = this.vy = this.level = this.sink = this.sinkV = this.gap = 0;
     this.fallen = null;
     this.t = Math.random() * 9;
     this.pose(0, 0, 0, 0, 1);
@@ -136,7 +139,7 @@ export class SkiVisual {
   }
 
   /** Piernas y brazos amortiguan: el cuerpo sigue su camino mientras la moto sube y baja debajo. */
-  absorb(dt, ski, pitch) {
+  absorb(dt, ski, pitch, gap) {
     if (!(dt > 0)) return;
     const push = clamp((ski.vy - this.vy) / dt, -60, 90);
     this.vy = ski.vy;
@@ -146,7 +149,14 @@ export class SkiVisual {
       if (this.dip === -0.17 || this.dip === 0.1) this.dipV = 0;
     }
     this.level += (clamp(pitch, -0.5, 0.5) - this.level) * Math.min(1, dt * 12);
-    this.sink += (0.09 * ski.wet * Math.min(1, ski.speed / 9) - this.sink) * Math.min(1, dt * 6);
+    // Anticipa la caída 60 ms y persigue con un muelle: el casco emerge a tiempo y sin tirón
+    const fall = clamp((gap - this.gap) / dt, -15, 0) * 0.06;
+    this.gap = gap;
+    const want = draft(gap + fall) * Math.max(ski.wet, gap < 0.25 ? 1 : 0);
+    for (let i = 0, h = dt / 4; i < 4; i++) {
+      this.sinkV += (400 * (want - this.sink) - 40 * this.sinkV) * h;
+      this.sink += this.sinkV * h;
+    }
     this.soaked.value = clamp(this.soaked.value + dt * (ski.speed > 7 && ski.wet > 0.2 ? 0.3 : -0.03), 0.3, 1);
   }
 

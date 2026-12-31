@@ -68,7 +68,8 @@ export async function createScene(canvas, first, { forceWebGL = false, light = f
     sun.shadow.radius = 2.2;
     scene.add(sun, sun.target);
     // Relleno suave desde la bahía para que las motos no queden a contraluz total.
-    const fill = new THREE.DirectionalLight(...mood.fill);
+    // Relleno del cielo: luz difusa sin reflejo; con una luz direccional, el barniz mojado parecía llevar un foco
+    const fill = new THREE.HemisphereLight(mood.fill[0], '#000', mood.fill[1] * 0.6);
     fill.position.set(0.4, 0.7, 1);
     // Rebote del mar y de la arena sobre las partes bajas
     const bounce = new THREE.HemisphereLight(...mood.bounce);
@@ -329,7 +330,11 @@ export async function createScene(canvas, first, { forceWebGL = false, light = f
       for (const k in st) st[k] = lerp(p[k], s[k], alpha);
       if (Math.abs(s.pitch - p.pitch) > 2) st.pitch = s.pitch;
       if (Math.abs(s.roll - p.roll) > 2) st.roll = s.roll;
-      v.absorb(dt, s, st.pitch);
+      const fx = Math.sin(st.yaw), fz = Math.cos(st.yaw), dive = Math.sin(st.pitch);
+      // El punto más cubierto de proa, centro y popa manda
+      let gap = 9;
+      for (const l of [-1.2, 0, 0.9]) gap = Math.min(gap, st.y + dive * l - race.world.height(st.x + fx * l, st.z + fz * l));
+      v.absorb(dt, s, st.pitch, gap);
       v.root.position.set(st.x, st.y - v.sink, st.z);
       v.root.rotation.set(-st.pitch, st.yaw, st.roll, 'YXZ');
       const far = Math.hypot(st.x - camera.position.x, st.z - camera.position.z);
