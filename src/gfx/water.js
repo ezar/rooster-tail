@@ -154,6 +154,10 @@ export function createWater(track, skyTex, reflTex, land, flash) {
       const d3 = texture(detail, p.div(1.35).add(vec2(time.mul(0.9).floor().mul(0.37), time.mul(1.7).fract().mul(0.05))));
       dg.addAssign(d3.xy.mul(0.05).mul(smoothstep(45, 8, dist)));
     }
+    else { // rizado de centímetros: solo se ve de cerca y quita el aspecto de plástico
+      const d3 = texture(detail, p.yx.div(1.9).add(vec2(time.mul(0.11), time.mul(-0.08)))), d4 = texture(detail, p.div(0.83).sub(vec2(time.mul(0.16), time.mul(0.12))));
+      dg.addAssign(d3.xy.mul(0.034).add(d4.yx.mul(0.02)).mul(breeze).mul(smoothstep(38, 5, dist)));
+    }
     const slope = g.add(wg).add(dg).toVar();
     const N = normalize(vec3(slope.x.negate(), 1, slope.y.negate())).toVar();
 
@@ -201,7 +205,9 @@ export function createWater(track, skyTex, reflTex, land, flash) {
     // Espuma
     const f1 = texture(land.water, p.div(6.4).add(slope.mul(0.06))).r;
     const f2 = texture(land.water, p.yx.div(12.3).add(vec2(time.mul(0.008), 0))).r;
-    const lace = f1.mul(0.62).add(f2.mul(0.5)).toVar();
+    const close = smoothstep(55, 8, dist).toVar();
+    const f3 = texture(land.water, p.yx.div(1.75).add(slope.mul(0.05))).r.toVar();
+    const lace = f1.mul(0.62).add(f2.mul(0.5)).add(f3.sub(0.42).mul(close).mul(0.34)).toVar();
     const wakeFoam = wk.g.mul(ww).toVar();
     const cap = smoothstep(W.caps[0], W.caps[1], positionWorld.y.sub(wk.r).add(g.length().mul(0.8))).mul(W.caps[2]).mul(smoothstep(500, 120, dist)).mul(W.streaks ? smoothstep(0.3, 0.62, texture(land.water, p.div(31).add(vec2(time.mul(0.02), 0))).b).mul(0.75).add(0.25) : float(1));
     const swash = ground.mul(1.5).add(time.mul(0.9).add(p.x.mul(0.05)).sin().mul(0.35)).toVar();
@@ -209,12 +215,16 @@ export function createWater(track, skyTex, reflTex, land, flash) {
     // Regueros de espuma que el temporal peina a favor del viento
     const along = p.x.mul(sea.dir[0]).add(p.y.mul(sea.dir[1])), across = p.x.mul(sea.dir[1]).sub(p.y.mul(sea.dir[0]));
     const comb = W.streaks ? smoothstep(0.52, 0.8, texture(land.water, vec2(across.div(17), along.div(150).sub(time.mul(0.012)))).b).mul(m).mul(0.42).mul(smoothstep(420, 60, dist)) : float(0);
-    const amount = wakeFoam.mul(1.25).add(cap).add(beach).add(comb).clamp(0, 1.25).toVar();
+    const amount = wakeFoam.pow(0.85).mul(1.02).add(cap).add(beach).add(comb).clamp(0, 1.25).toVar();
     const foam = smoothstep(amount.oneMinus(), amount.oneMinus().add(0.38), lace).mul(smoothstep(0.02, 0.2, amount)).toVar();
-    const lit = N.dot(uniform(SUN)).max(0).mul(V3(W.foamSun)).mul(sunny).add(f1.mul(0.12)).add(V3(W.foamAmb).mul(flash.add(1)));
-    col.assign(mix(col, lit.mul(0.92), foam.mul(0.9)));
+    // La espuma tiene cuerpo: burbujas y grumos con su luz y su sombra
+    const px = 0.09, bx = texture(land.water, p.add(vec2(px, 0)).div(6.4)).r.sub(texture(land.water, p.sub(vec2(px, 0)).div(6.4)).r), bz = texture(land.water, p.add(vec2(0, px)).div(6.4)).r.sub(texture(land.water, p.sub(vec2(0, px)).div(6.4)).r);
+    const Nf = normalize(N.sub(vec3(bx, 0, bz).mul(close.mul(1.5).add(0.5)).mul(foam))).toVar();
+    const pits = mix(float(1), f3.mul(0.75).add(f1.mul(0.35)).add(0.2).min(1.15), close.mul(0.8).add(0.2));
+    const lit = Nf.dot(uniform(SUN)).max(0).mul(V3(W.foamSun)).mul(sunny).add(f1.mul(0.12)).add(V3(W.foamAmb).mul(flash.add(1)));
+    col.assign(mix(col, lit.mul(0.95).mul(pits), foam.mul(lace.mul(0.35).add(0.66)).min(0.94)));
     // Agua aireada bajo la estela
-    col.addAssign(V3(W.air).mul(wakeFoam.mul(foam.oneMinus())));
+    col.addAssign(V3(W.air).mul(wakeFoam.sqrt().mul(1.5).mul(foam.mul(-0.7).add(1))));
 
     // Bruma hacia el horizonte
     const hz = texture(skyTex, equirectUV(normalize(vec3(V.x.negate(), 0.03, V.z.negate())))).level(3).rgb.mul(flash.mul(1.4).add(1));

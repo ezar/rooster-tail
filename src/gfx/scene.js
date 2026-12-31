@@ -11,7 +11,7 @@ import { SkiVisual } from './skiModel.js';
 import { loadGround } from './ground.js';
 import { loadModels } from './models.js';
 import { loadThings } from './scenery.js';
-import { Spray } from './spray.js';
+import { CHURN, DROPS, MIST, SHEET, Spray } from './spray.js';
 import { createStorm } from './storm.js';
 
 export const LIVERY = {
@@ -52,7 +52,7 @@ export async function createScene(canvas, first, { forceWebGL = false, light = f
     const dome = createSkyDome(skyTex, mood, flash);
     const water = createWater(track, skyTex, mirrorRT.texture, ground, flash);
     const world = createWorld(track, ground, things);
-    const spray = new Spray(mood);
+    const spray = new Spray(mood, models.spray, light);
     for (const o of [dome, water.mesh, spray.mesh]) {
       o.layers.set(MIRROR_LAYER);
       scene.add(o);
@@ -79,7 +79,7 @@ export async function createScene(canvas, first, { forceWebGL = false, light = f
       storm.group.traverse((o) => o.layers.set(MIRROR_LAYER));
       scene.add(storm.group);
     }
-    return { mood, dir, scene, dome, water, world, spray, sun, bounce, flash, storm, sunAt: ground.sunAt };
+    return { mood, dir, scene, dome, water, world, spray, sun, bounce, flash, storm, sunAt: ground.sunAt, shadeAt: ground.shadeAt };
   }
 
   const stages = new Map();
@@ -178,24 +178,36 @@ export async function createScene(canvas, first, { forceWebGL = false, light = f
     const s = r.ski, sy = Math.sin(st.yaw), cy = Math.cos(st.yaw), v = s.speed;
     const D = camera.position.distanceTo(st);
     if (D > 140) return;
-    const near = D < 60 ? 1 : 0.4;
+    const near = (D < 60 ? 1 : 0.4) * stage.spray.rate, shade = stage.shadeAt(st.x, st.z);
     const count = (n) => Math.floor(n * dt * near + Math.random());
+    const E = (kind, l, w, h, out, up, along, size, life, dens) => // posición y velocidad en ejes de la moto: delante, a la derecha, arriba
+      stage.spray.emit(kind, st.x + sy * l - cy * w, st.y + h, st.z + cy * l + sy * w, s.vx * along - cy * out, up, s.vz * along + sy * out, size, life, dens, shade);
+    const q = Math.random;
     if (s.wet > 0.05 && s.throttle > 0.2 && s.jet > 0.3) {
-      // Cola de gallo del chorro
-      const k = s.throttle * (0.5 + v / 40) * (s.boosting ? 1.6 : 1);
-      for (let i = count(230 * k); i > 0; i--)
-        stage.spray.emit(st.x - sy * 1.9 + R(0.15), st.y + 0.05, st.z - cy * 1.9 + R(0.15), s.vx * 0.5 - sy * 5 + R(0.9) + cy * s.steer * 3, 2.8 + Math.random() * 3.6 * k, s.vz * 0.5 - cy * 5 + R(0.9) - sy * s.steer * 3, 0.26 + Math.random() * 0.42, 0.45 + Math.random() * 0.45, 0.8);
+      // Cola de gallo: columna de gotas, agua batida en la salida y niebla que se queda atrás
+      const k = s.throttle * (0.5 + v / 40) * (s.boosting ? 1.6 : 1), swing = -s.steer * 3;
+      for (let i = count(105 * k); i > 0; i--) E(DROPS, -1.95, R(0.14), 0, swing + R(0.8), 2.6 + q() * 4.2 * k, 0.42 + q() * 0.14, 0.45 + q() * 0.55, 0.55 + q() * 0.6, 0.95);
+      for (let i = count(20 * k); i > 0; i--) E(SHEET, -1.9, R(0.1), -0.05, swing * 0.7 + R(0.5), 2.2 + q() * 2.4 * k, 0.5, 0.5 + q() * 0.4, 0.35 + q() * 0.25, 0.6);
+      for (let i = count(46 * k); i > 0; i--) E(CHURN, -1.9 - q() * 0.5, R(0.3), -0.12, swing * 0.4 + R(0.9), 0.7 + q() * 1.5, 0.4 + q() * 0.2, 0.45 + q() * 0.5, 0.3 + q() * 0.35, 0.8);
+      for (let i = count(20 * k); i > 0; i--) E(MIST, -2.3, R(0.3), 0.2, swing * 0.5 + R(0.7), 1.2 + q() * 1.8 * k, 0.45, 0.7 + q() * 0.8, 0.8 + q() * 0.8, 0.26);
     }
     if (s.wet > 0.1 && v > 7) {
       // Láminas laterales: más fuertes en la banda interior del giro
+      const fast = Math.min(1, v / 24);
       for (const side of [-1, 1]) {
         const lean = clamp(st.roll * side * 1.8, 0, 1);
-        for (let i = count((60 + 190 * lean) * Math.min(1, v / 24)); i > 0; i--) {
-          const l = 0.2 + Math.random() * 0.9, o = 2.4 + Math.random() * 2.2 + lean * 3;
-          stage.spray.emit(st.x + sy * l - cy * side * 0.6, st.y + 0.02, st.z + cy * l + sy * side * 0.6, s.vx * 0.72 - cy * side * o, 1 + Math.random() * (1.5 + lean * 2.4), s.vz * 0.72 + sy * side * o, 0.2 + Math.random() * 0.36, 0.35 + Math.random() * 0.4, 0.75);
-        }
+        for (let i = count((20 + 62 * lean) * fast); i > 0; i--) E(SHEET, 0.1 + q() * 1, side * 0.55, -0.12, side * (2.2 + q() * 2 + lean * 3.2), 0.9 + q() * (1.1 + lean * 2.4), 0.78, 0.4 + q() * 0.4 + lean * 0.35, 0.28 + q() * 0.25, 0.72);
+        for (let i = count((60 + 130 * lean) * fast); i > 0; i--) E(DROPS, -0.2 + q() * 1.2, side * 0.62, -0.06, side * (1.8 + q() * 2.6 + lean * 3), 0.9 + q() * (1.5 + lean * 2.8), 0.76, 0.2 + q() * 0.3 + lean * 0.12, 0.26 + q() * 0.34, 0.8);
+        for (let i = count((5 + 22 * lean) * fast); i > 0; i--) E(MIST, 0, side * 0.9, 0.1, side * (2 + lean * 2), 0.8 + lean, 0.6, 0.7 + q() * 0.6, 0.6 + q() * 0.5, 0.2);
+      }
+      // Golpe de proa contra la ola que viene
+      const slapped = clamp((s.vy - (r.lastVy ?? s.vy)) * 0.5 - 0.35, 0, 1.5);
+      for (let i = Math.floor(slapped * 16 * near + q()); i > 0 && slapped > 0; i--) {
+        const side = q() < 0.5 ? -1 : 1;
+        E(q() < 0.4 ? SHEET : DROPS, 0.7 + q() * 0.7, side * 0.45, -0.05, side * (2.5 + q() * 3.5), 1.6 + q() * 2.6 * slapped, 0.85, 0.45 + q() * 0.5, 0.4 + q() * 0.35, 0.85);
       }
     }
+    r.lastVy = s.vy;
   }
   /** El viento arranca rociones de las crestas altas. */
   function spindrift(dt, t) {
@@ -203,14 +215,14 @@ export async function createScene(canvas, first, { forceWebGL = false, light = f
     for (let i = Math.floor(420 * dt + Math.random()); i > 0; i--) {
       const a = Math.random() * 6.283, d = 6 + Math.random() * 60, x = p.x + Math.cos(a) * d, z = p.z + Math.sin(a) * d, h = sea.height(x, z, t);
       if (h < 1.25 || sea.height(x + sea.dir[0] * 3, z + sea.dir[1] * 3, t) > h) continue;
-      for (let k = 0; k < 3; k++) stage.spray.emit(x + R(0.8), h + 0.1, z + R(0.8), 7 + R(2), 0.8 + Math.random() * 1.6, 8.5 + R(2), 0.5 + Math.random() * 0.8, 0.5 + Math.random() * 0.6, 0.42);
+      for (let k = 0; k < 3; k++) stage.spray.emit(k ? MIST : DROPS, x + R(0.8), h + 0.1, z + R(0.8), 7 + R(2), 0.8 + Math.random() * 1.6, 8.5 + R(2), 0.7 + Math.random() * 0.9, 0.5 + Math.random() * 0.6, k ? 0.3 : 0.7);
     }
   }
   function burst(s, power) {
-    const n = Math.min(190, 24 + power * 18);
+    const n = Math.min(130, 18 + power * 12) * stage.spray.rate, shade = stage.shadeAt(s.x, s.z), q = Math.random;
     for (let i = 0; i < n; i++) {
-      const a = Math.random() * 6.283, o = 1.5 + Math.random() * (1.5 + power * 0.5);
-      stage.spray.emit(s.x + Math.cos(a) * 0.7, s.y, s.z + Math.sin(a) * 0.9, s.vx * 0.6 + Math.cos(a) * o, 1.2 + Math.random() * (1.4 + power * 0.42), s.vz * 0.6 + Math.sin(a) * o, 0.35 + Math.random() * 0.7, 0.45 + Math.random() * 0.55, 0.62);
+      const a = q() * 6.283, o = 1.5 + q() * (1.5 + power * 0.5), kind = i % 9 === 0 ? MIST : i % 3 === 0 ? SHEET : i % 3 === 1 ? DROPS : CHURN, low = kind === CHURN ? 0.45 : 1;
+      stage.spray.emit(kind, s.x + Math.cos(a) * 0.7, s.y - 0.1, s.z + Math.sin(a) * 0.9, s.vx * 0.6 + Math.cos(a) * o, (1.2 + q() * (1.6 + power * 0.46)) * low, s.vz * 0.6 + Math.sin(a) * o, 0.5 + q() * 0.75, 0.45 + q() * 0.55, kind === MIST ? 0.28 : 0.82, shade);
     }
   }
   function onEvent(e) {
@@ -317,7 +329,8 @@ export async function createScene(canvas, first, { forceWebGL = false, light = f
       for (const k in st) st[k] = lerp(p[k], s[k], alpha);
       if (Math.abs(s.pitch - p.pitch) > 2) st.pitch = s.pitch;
       if (Math.abs(s.roll - p.roll) > 2) st.roll = s.roll;
-      v.root.position.set(st.x, st.y, st.z);
+      v.absorb(dt, s, st.pitch);
+      v.root.position.set(st.x, st.y - v.sink, st.z);
       v.root.rotation.set(-st.pitch, st.yaw, st.roll, 'YXZ');
       const far = Math.hypot(st.x - camera.position.x, st.z - camera.position.z);
       v.setDetail(S.quality === 0 || far > (r.isPlayer ? 40 : S.quality > 1 ? 13 : 6) ? 1 : 0);
@@ -325,7 +338,10 @@ export async function createScene(canvas, first, { forceWebGL = false, light = f
       if (dt > 0) emitSpray(r, st, dt);
       if (r.isPlayer) mine = { ...st, s };
     });
-    if (dt > 0) spray.update(dt, race.world.height);
+    if (dt > 0) {
+      spray.eye.value.set(race.player.ski.vx, 0, race.player.ski.vz);
+      spray.update(dt, race.world.height);
+    }
     updateCamera(mine, mine.s, dt);
     const fwd = S.mode === 'menu' ? 0 : 14;
     sun.target.position.set(mine.x + Math.sin(cam.yaw) * fwd, 0, mine.z + Math.cos(cam.yaw) * fwd);

@@ -1,5 +1,6 @@
 import * as THREE from 'three/webgpu';
-import { Fn, attribute, float, mix, mx_noise_float, positionGeometry, positionWorld, select, texture, uniform, uv } from 'three/tsl';
+import { clamp } from '../sim/util.js';
+import { Fn, attribute, float, mix, mx_noise_float, normalMap, positionGeometry, positionWorld, select, texture, uniform, uv, vec2, vec3 } from 'three/tsl';
 
 const v3 = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
 const A = v3(), B = v3(), X = v3(), Y = v3(), Z = v3();
@@ -17,18 +18,27 @@ function joint(p, q, a, b, pole, out) {
 }
 
 /** Pintura, neopreno, goma y metal en un solo material: los colores del piloto entran como uniformes. */
-function finish(model, main, accent, suit, sunAt) {
+function finish(model, main, accent, suit, { sunAt, beads }, soaked, span) {
   const m = new THREE.MeshPhysicalNodeMaterial();
   const c1 = uniform(new THREE.Color(main)), c2 = uniform(new THREE.Color(accent)), c3 = uniform(new THREE.Color(suit));
   const pbr = attribute('pbr', 'vec4'), kind = pbr.w, mask = texture(model.mask, uv());
   const occ = texture(model.ao, uv()).r;
   const tint = select(kind.greaterThan(2.5), c3, select(kind.greaterThan(1.5), c2, select(kind.greaterThan(0.5), c1, attribute('base', 'vec3'))));
   const painted = mix(mix(tint, c1, mask.r), c2, mask.g);
-  m.colorNode = painted.mul(mix(float(0.42), float(1), occ.smoothstep(0.1, 0.8)));
+  // Tela y goma oscurecen al mojarse; la pintura no
+  const cloth = pbr.z.oneMinus().mul(pbr.y.oneMinus()).mul(soaked);
+  m.colorNode = painted.mul(mix(float(0.42), float(1), occ.smoothstep(0.1, 0.8))).mul(cloth.mul(-0.3).add(1));
+  // Relieve fino horneado (blender/detail.py) y gotas posadas sobre lo barnizado
+  const drop = texture(beads, uv().mul(span)), wetGloss = pbr.z.smoothstep(0.3, 0.9).mul(soaked);
+  const fine = vec2(texture(model.fine, vec2(uv().x.mul(0.5), uv().y)).r, texture(model.fine, vec2(uv().x.mul(0.5).add(0.5), uv().y)).r).sub(128 / 255).mul(pbr.z.lessThan(0.3).select(float(5.6), float(3.1))); // tela y goma, algo exageradas: se ven a seis metros
+  const slope = fine.add(drop.xy.sub(128 / 255).mul(drop.z).mul(wetGloss).mul(1.5));
+  const bumped = normalMap(vec3(slope.x, slope.y, 1).normalize().mul(0.5).add(0.5));
+  m.normalNode = bumped;
+  m.clearcoatNormalNode = bumped;
   m.aoNode = occ.pow(1.25);
   // Variación sutil: salitre y roce rompen el brillo perfecto
   const grime = mx_noise_float(positionGeometry.mul(9)).mul(0.07).add(mx_noise_float(positionGeometry.mul(38)).mul(0.04));
-  m.roughnessNode = pbr.x.add(grime).clamp(0.04, 1);
+  m.roughnessNode = pbr.x.add(grime).mul(cloth.mul(-0.42).add(1)).clamp(0.04, 1);
   m.metalnessNode = pbr.y;
   m.clearcoatNode = pbr.z.mul(occ.smoothstep(0.05, 0.6));
   m.clearcoatRoughnessNode = float(0.07).add(grime.abs().mul(0.8));
@@ -55,7 +65,8 @@ export class SkiVisual {
     this.ski = models[id];
     this.pilot = models.piloto;
     this.gripY = HOOD[id] + 0.272;
-    const hull = finish(this.ski, main, accent, suit, models.sunAt), cloth = finish(this.pilot, main, accent, suit, models.sunAt);
+    this.soaked = uniform(0.3);
+    const hull = finish(this.ski, main, accent, suit, models, this.soaked, 30), cloth = finish(this.pilot, main, accent, suit, models, this.soaked, 13);
     this.materials = [hull, cloth];
     const add = (m, parent) => {
       m.castShadow = m.receiveShadow = true;
@@ -84,7 +95,7 @@ export class SkiVisual {
     this.skeleton = new THREE.Skeleton(this.bones, this.bones.map((b) => b.matrix.clone().invert()));
     this.body.bind(this.skeleton, new THREE.Matrix4());
     this.lod = 0;
-    this.lean = this.side = this.stand = 0;
+    this.lean = this.side = this.stand = this.dip = this.dipV = this.vy = this.level = this.sink = 0;
     this.fallen = null;
     this.t = Math.random() * 9;
     this.pose(0, 0, 0, 0, 1);
@@ -105,13 +116,13 @@ export class SkiVisual {
   }
 
   /** Coloca cada hueso a partir de las articulaciones J. */
-  #frames(J, headYaw, headRoll) {
+  #frames(J, headYaw, headRoll, headPitch = 0) {
     const M = (n) => this.bones[this.pilot.bones.indexOf(n)].matrix;
     const dir = v3().subVectors(J.chest, J.hip);
     const fwd = v3().crossVectors(RIGHT, dir);
     frame(M('pelvis'), J.hip, dir, fwd);
     frame(M('chest'), J.chest, dir, fwd.applyAxisAngle(Y.copy(dir).normalize(), headYaw * 0.35));
-    M('head').makeRotationFromEuler(new THREE.Euler(0, headYaw, headRoll, 'YXZ')).setPosition(J.head);
+    M('head').makeRotationFromEuler(new THREE.Euler(headPitch, headYaw, headRoll, 'YXZ')).setPosition(J.head);
     for (const s of ['L', 'R']) {
       const sx = s === 'L' ? 1 : -1, el = J['el' + s], kn = J['kn' + s];
       const arm = v3(sx * 0.9, -0.6, -0.3), leg = v3(sx * 0.5, 0.35, 1);
@@ -124,6 +135,21 @@ export class SkiVisual {
     }
   }
 
+  /** Piernas y brazos amortiguan: el cuerpo sigue su camino mientras la moto sube y baja debajo. */
+  absorb(dt, ski, pitch) {
+    if (!(dt > 0)) return;
+    const push = clamp((ski.vy - this.vy) / dt, -60, 90);
+    this.vy = ski.vy;
+    for (let i = 0, h = dt / 4; i < 4; i++) {
+      this.dipV += (-push * 0.42 - 95 * this.dip - 11 * this.dipV) * h;
+      this.dip = clamp(this.dip + this.dipV * h, -0.17, 0.1);
+      if (this.dip === -0.17 || this.dip === 0.1) this.dipV = 0;
+    }
+    this.level += (clamp(pitch, -0.5, 0.5) - this.level) * Math.min(1, dt * 12);
+    this.sink += (0.09 * ski.wet * Math.min(1, ski.speed / 9) - this.sink) * Math.min(1, dt * 6);
+    this.soaked.value = clamp(this.soaked.value + dt * (ski.speed > 7 && ski.wet > 0.2 ? 0.3 : -0.03), 0.3, 1);
+  }
+
   pose(dt, steer, lean, air, speed) {
     const k = Math.min(1, dt * 9) || 1, J = this.now;
     this.side += (steer - this.side) * k;
@@ -133,8 +159,8 @@ export class SkiVisual {
     const bob = Math.sin(this.t * 7) * 0.006 * speed, sx = -this.side; // derecha = -x
     this.barYaw = sx * 0.3;
     this.bars.rotation.y = this.barYaw;
-    J.hip.set(sx * 0.12, 0.8 + this.stand * 0.17 + bob - Math.abs(sx) * 0.01, -0.4 - this.lean * 0.24);
-    J.chest.set(sx * 0.27, 1.27 + this.stand * 0.1 - this.lean * 0.03 + bob * 2 - Math.abs(sx) * 0.05, -0.1 - this.lean * 0.32 + this.stand * 0.02);
+    J.hip.set(sx * 0.12, 0.8 + Math.min(0.19, this.stand * 0.17 + this.dip) + bob - Math.abs(sx) * 0.01, -0.4 - this.lean * 0.24 + this.dip * 0.35);
+    J.chest.set(sx * 0.27, 1.27 + Math.min(0.14, this.stand * 0.1 + this.dip * 1.15) - this.lean * 0.03 + bob * 2 - Math.abs(sx) * 0.05, -0.1 - this.lean * 0.32 + this.stand * 0.02 - this.dip * 0.3);
     const dir = v3().subVectors(J.chest, J.hip).normalize();
     J.head.copy(J.chest).addScaledVector(dir, 0.12).add(X.set(sx * 0.02, 0.092, 0.052));
     const across = v3().crossVectors(dir, Y.crossVectors(RIGHT, dir)).normalize();
@@ -155,7 +181,7 @@ export class SkiVisual {
       an.copy(this.rest['ank' + s]);
       joint(hp, an, 0.42, 0.41, v3(q * 0.5, 0.35, 1), J['kn' + s]);
     }
-    this.#frames(J, sx * 0.42, -sx * 0.16);
+    this.#frames(J, sx * 0.42, -sx * 0.16, this.level * 0.7 - this.dip * 0.6);
     for (const b of this.bones) b.matrixWorldNeedsUpdate = true;
   }
 }

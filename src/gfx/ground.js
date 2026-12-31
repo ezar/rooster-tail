@@ -26,6 +26,15 @@ export async function loadGround(track, light = false) {
   const uvOf = (p) => p.sub(vec2(x0, z0)).div(vec2((nx - 1) * c, (nz - 1) * c));
   // Fuera del mapa, sol pleno
   const outside = (u) => u.x.lessThan(0).or(u.x.greaterThan(1)).or(u.y.lessThan(0)).or(u.y.greaterThan(1));
+  // La misma sombra leída en CPU, para que el agua que salta a la sombra de la isla no brille
+  const W = 256, cv = document.createElement('canvas'), g2 = cv.getContext('2d', { willReadFrequently: true });
+  cv.width = cv.height = W;
+  g2.drawImage(lit.image, 0, 0, W, W);
+  const px = g2.getImageData(0, 0, W, W).data;
+  const shadeAt = (x, z) => {
+    const i = Math.floor(((x - x0) / ((nx - 1) * c)) * W), j = Math.floor(((z - z0) / ((nz - 1) * c)) * W);
+    return i < 0 || j < 0 || i >= W || j >= W ? 1 : 0.25 + (px[(j * W + i) * 4] / 255) * 0.75;
+  };
   const light2 = Fn(([p]) => {
     const u = uvOf(p).toVar();
     const v = outside(u).select(vec2(1), texture(lit, u).level(0).rg);
@@ -49,6 +58,7 @@ export async function loadGround(track, light = false) {
   return {
     mood, soil, water, relief, uvOf, light2, rockAt, bump, light,
     sunAt: (p) => light2(p).x,
+    shadeAt,
     toView: (n) => cameraViewMatrix.mul(vec4(n, 0)).xyz.normalize(),
   };
 }

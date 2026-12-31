@@ -2,17 +2,24 @@ import * as THREE from 'three/webgpu';
 import pilotBin from '../../assets/piloto.bin?inline';
 import pilotAo from '../../assets/piloto-ao.webp?inline';
 import pilotMask from '../../assets/piloto-mask.webp?inline';
+import pilotFine from '../../assets/piloto-relieve.webp?inline';
 import aBin from '../../assets/agil.bin?inline';
 import aAo from '../../assets/agil-ao.webp?inline';
 import aMask from '../../assets/agil-mask.webp?inline';
+import aFine from '../../assets/agil-relieve.webp?inline';
 import eBin from '../../assets/equilibrada.bin?inline';
 import eAo from '../../assets/equilibrada-ao.webp?inline';
 import eMask from '../../assets/equilibrada-mask.webp?inline';
+import eFine from '../../assets/equilibrada-relieve.webp?inline';
 import rBin from '../../assets/rapida.bin?inline';
 import rAo from '../../assets/rapida-ao.webp?inline';
 import rMask from '../../assets/rapida-mask.webp?inline';
+import rFine from '../../assets/rapida-relieve.webp?inline';
 
-const SOURCES = { agil: [aBin, aAo, aMask], equilibrada: [eBin, eAo, eMask], rapida: [rBin, rAo, rMask], piloto: [pilotBin, pilotAo, pilotMask] };
+import splash from '../../assets/chorro.webp?inline';
+import { rng } from '../sim/util.js';
+
+const SOURCES = { agil: [aBin, aAo, aMask, aFine], equilibrada: [eBin, eAo, eMask, eFine], rapida: [rBin, rAo, rMask, rFine], piloto: [pilotBin, pilotAo, pilotMask, pilotFine] };
 
 /** Acabado por material: color base, rugosidad, metal, barniz y tinte (0 fijo · 1 principal · 2 contraste · 3 neopreno). */
 const FINISH = {
@@ -26,8 +33,8 @@ const FINISH = {
 
 export const bytes = (url) => Uint8Array.from(atob(url.slice(url.indexOf(',') + 1)), (c) => c.charCodeAt(0));
 
-export async function image(url, size) {
-  const bmp = await createImageBitmap(new Blob([bytes(url)], { type: 'image/webp' }), size ? { resizeWidth: size, resizeHeight: size, resizeQuality: 'high' } : undefined);
+export async function image(url, size, tall = size) {
+  const bmp = await createImageBitmap(new Blob([bytes(url)], { type: 'image/webp' }), size ? { resizeWidth: size, resizeHeight: tall, resizeQuality: 'high' } : undefined);
   const t = new THREE.Texture(bmp);
   t.flipY = false;
   t.colorSpace = THREE.NoColorSpace;
@@ -95,9 +102,36 @@ function parse(url) {
 /** Carga los cuatro modelos hechos en Blender. En equipos modestos reduce las texturas. */
 export async function loadModels(light = false) {
   const out = {};
-  await Promise.all(Object.entries(SOURCES).map(async ([id, [bin, ao, mask]]) => {
-    const [a, m] = await Promise.all([image(ao, light ? 512 : 0), image(mask, light ? 1024 : 0)]);
-    out[id] = { ...parse(bin), ao: a, mask: m };
+  await Promise.all(Object.entries(SOURCES).map(async ([id, [bin, ao, mask, fine]]) => {
+    const [a, m, f] = await Promise.all([image(ao, light ? 512 : 0), image(mask, light ? 1024 : 0), image(fine, light ? 1536 : 0, 768)]);
+    out[id] = { ...parse(bin), ao: a, mask: m, fine: f };
   }));
+  out.beads = beads();
+  out.spray = await image(splash, light ? 1536 : 0, 512);
   return out;
+}
+
+/** Gotas posadas sobre la pintura: pendiente (RG) y silueta (B), en un azulejo que se repite. */
+function beads(n = 256) {
+  const r = rng(77), d = new Uint8Array(n * n * 4).fill(128);
+  for (let k = 0; k < n * n; k++) (d[k * 4 + 2] = 0), (d[k * 4 + 3] = 255);
+  for (let q = 0; q < 330; q++) {
+    const x = r() * n, y = r() * n, R = 1.6 + r() ** 3 * 8.5, sx = 1 + (r() - 0.5) * 0.4;
+    for (let j = Math.floor(y - R - 1); j <= y + R + 1; j++) for (let i = Math.floor(x - R - 1); i <= x + R + 1; i++) {
+      const u = ((i - x) / R) * sx, v = (j - y) / R / sx, l = Math.hypot(u, v);
+      if (l >= 1) continue;
+      const k = ((((j % n) + n) % n) * n + (((i % n) + n) % n)) * 4, s = Math.min(1, l * 1.5) * 127;
+      d[k] = 128 + (u / (l + 1e-6)) * s;
+      d[k + 1] = 128 + (v / (l + 1e-6)) * s;
+      d[k + 2] = 255 * Math.min(1, (1 - l) * R);
+    }
+  }
+  const t = new THREE.DataTexture(d, n, n);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.magFilter = THREE.LinearFilter;
+  t.minFilter = THREE.LinearMipmapLinearFilter;
+  t.generateMipmaps = true;
+  t.anisotropy = 4;
+  t.needsUpdate = true;
+  return t;
 }

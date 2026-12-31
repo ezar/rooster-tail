@@ -120,7 +120,7 @@ export class Wake {
         v[k] = l;
         h[k] += l * dt;
         // La espuma se deshace y se extiende un poco hacia las celdas vecinas
-        foam[k] = (foam[k] * 0.985 + (foam[u + i] + foam[i ? k - 1 : k]) * 0.0075) * fd;
+        foam[k] = (foam[k] * 0.985 + (foam[u + i] + foam[i ? k - 1 : k]) * 0.0075) * (fd - foam[k] * foam[k] * 0.75 * dt); // la densa revienta enseguida; el encaje dura
       }
     }
     // Costura de la ventana toroidal: evita que las ondas reaparezcan por el lado opuesto.
