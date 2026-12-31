@@ -43,7 +43,7 @@ hacerlo en el script y volver a hornear (Python 3.13 con `pip install bpy pillow
 El escenario sigue el mismo camino. Si cambias el trazado, el relieve o la colocación (`src/gfx/placement.js`), hay que
 volver a hornear la luz, porque las sombras de la cala están calculadas de antemano:
 
-    python scenery.py                      # casas, faro, pinos, rocas, barcas y boyas
+    python scenery.py                      # casas, faro, vegetación, rocas, barcas y boyas
     python textures.py                     # roca, arena, matorral, espuma y follaje
     node ../tools/export-scene.mjs /tmp/scene.json && python light.py /tmp/scene.json
     node ../tools/export-scene.mjs /tmp/trueno.json trueno && python light.py /tmp/trueno.json   # el otro circuito

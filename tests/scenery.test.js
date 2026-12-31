@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { placement } from '../src/gfx/placement.js';
+import { buried, placement } from '../src/gfx/placement.js';
 import { COURSES } from '../src/sim/courses.js';
 import { Race } from '../src/sim/race.js';
-import { HALF_WIDTH, Track } from '../src/sim/track.js';
+import { HALF_WIDTH, Track, WALL } from '../src/sim/track.js';
 
 const track = new Track(), storm = new Track(COURSES.trueno);
+const houses = (p) => Object.keys(p).filter((k) => /^house/.test(k)).flatMap((k) => p[k]);
 
 test('el terreno no tiene cortes: ni zanjas ni paredes de un metro de ancho', () => {
   for (let x = -600; x <= 600; x += 25) for (let z = 60; z < 420; z += 1) {
@@ -17,8 +18,22 @@ test('el terreno no tiene cortes: ni zanjas ni paredes de un metro de ancho', ()
 test('el paisaje es siempre el mismo y no invade el canal', () => {
   const a = placement(track), b = placement(track);
   assert.deepEqual(a, b);
-  assert.ok(a.pine0.length + a.pine1.length > 200 && a.house0.length + a.house1.length + a.house2.length > 30 && a.church.length === 1);
+  assert.ok(a.pine0.length + a.pine1.length > 200 && houses(a).length > 40 && a.church.length === 1);
   for (const k in a) if (k !== 'sailboat') for (const o of a[k]) assert.ok(track.distance(o.x, o.z) > HALF_WIDTH + 3, k);
+});
+
+test('las casas no se pisan ni quedan en el aire, y los peñascos no asoman a la zona navegable', () => {
+  for (const t of [track, storm]) {
+    const p = placement(t), H = [...houses(p), ...p.church];
+    H.forEach((a, i) => H.slice(i + 1).forEach((b) => assert.ok(Math.hypot(a.x - b.x, a.z - b.z) > 11)));
+    // El bancal baja 9 m: la esquina más honda de la terraza tiene que seguir enterrada
+    for (const h of houses(p)) for (const [a, b] of [[-6.3, -6.3], [6.3, -6.3], [-6.3, 4], [6.3, 4]]) {
+      const x = h.x + (a * Math.cos(h.yaw) + b * Math.sin(h.yaw)) * h.s, z = h.z + (b * Math.cos(h.yaw) - a * Math.sin(h.yaw)) * h.s;
+      assert.ok(t.ground(x, z) > h.y - 9 * h.s, `${h.x | 0},${h.z | 0}`);
+    }
+    for (const [k, w] of [['crag0', 1.4], ['crag1', 2.4]]) for (const o of p[k]) assert.ok(t.distance(o.x, o.z) - w * o.s > WALL - 1 && buried(t, o, k === 'crag0' ? 0.8 : 2.1), k);
+    assert.ok(p.crag0.length + p.crag1.length > 20);
+  }
 });
 
 test('en mar abierto el fondo no sube junto a la corchera', () => {
@@ -35,7 +50,7 @@ test('en mar abierto el fondo no sube junto a la corchera', () => {
 test('Cabo Trueno: circuito limpio, pueblo, faro y puerto en su sitio', () => {
   const p = placement(storm), count = (k) => p[k].length;
   assert.deepEqual(p, placement(storm));
-  assert.ok(count('house0') + count('house1') + count('house2') > 30 && count('church') === 1 && count('lighthouse') === 1 && count('jetty') >= 2);
+  assert.ok(houses(p).length > 35 && count('church') === 1 && count('lighthouse') === 1 && count('jetty') >= 2);
   for (const k in p) if (k !== 'sailboat') for (const o of p[k]) assert.ok(storm.distance(o.x, o.z) > HALF_WIDTH + 3, k);
   for (let s = 0; s < storm.length; s += 5) for (const l of [-34, 0, 34]) {
     const q = storm.at(s, l);

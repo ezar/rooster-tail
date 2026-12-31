@@ -104,7 +104,7 @@ function arrowTexture() {
 export function createWorld(track, ground, things) {
   const g = new THREE.Group();
   g.add(createLand(track, ground), farIsles(), startArch(track));
-  const { group, buoys: bodies, boats, lighthouse } = createScenery(track, ground, things);
+  const { cull, group, buoys: bodies, boats, lighthouse } = createScenery(track, ground, things);
   g.add(group);
   const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), P = new THREE.Vector3(), E = new THREE.Euler(), ONE = new THREE.Vector3(1, 1, 1);
 
@@ -132,7 +132,7 @@ export function createWorld(track, ground, things) {
   const float_ = track.buoys.map(() => ({ y: 0, v: 0, a: 0, b: 0, va: 0, vb: 0 }));
   let last = null;
   return {
-    group: g, lighthouse,
+    group: g, lighthouse, cull,
     update(t, nextGate, height) {
       const n = track.buoys.length, dt = last === null ? 0 : Math.min(0.05, Math.max(0, t - last));
       const fresh = last === null || t < last;

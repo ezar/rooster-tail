@@ -141,7 +141,7 @@ bp = N('ShaderNodeBump'); bp.inputs['Strength'].default_value = .8; bp.inputs['D
 Lk(nz.outputs[0], bp.inputs['Height']); Lk(bp.outputs[0], p.inputs['Normal'])
 T.data.materials.clear(); T.data.materials.append(m)
 leafimg = bpy.data.images.load(f'{OUT}/hojas.webp')
-for k in ('leaf', 'leaf_dry'):
+for k in ('leaf', 'leaf_dry', 'leaf_dark', 'leaf_grey', 'petal'):
     m = bpy.data.materials.get(k)
     nt = m.node_tree
     t = nt.nodes.new('ShaderNodeTexImage'); t.image = leafimg
