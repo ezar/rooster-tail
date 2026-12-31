@@ -56,6 +56,6 @@ Las imágenes del menú y la portada son renders de Cycles:
 - `src/sim/wake.js`: estelas; rebotan en la orilla y mueven motos y boyas.
 - `src/sim/track.js`: trazado (`POINTS`) y boyas (`BUOYS`).
 - `src/sim/race.js`: vueltas, rivales (`RIVALS`), premios y penalizaciones.
-- `src/gfx/`: agua, cielo, terreno, modelos y salpicaduras. `src/audio.js`: sonido.
+- `src/gfx/`: agua, cielo, terreno, modelos y salpicaduras. `src/dsp.js`: muestras de sonido generadas al cargar; `src/audio.js`: su mezcla en carrera.
 
 Parámetros de URL: `?webgl` fuerza WebGL 2, `?q=0..2` fija la calidad, `?auto` corre solo.
