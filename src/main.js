@@ -94,8 +94,8 @@ async function boot() {
     gfx.setMode('race');
     hud.reset();
     releaseAll();
-    audio.start();
     show('hud');
+    audio.start(); // al final: si el sonido falla, la carrera empieza igual
     document.activeElement?.blur();
   }
   function pause(on) {
