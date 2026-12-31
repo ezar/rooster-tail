@@ -85,7 +85,7 @@ export class Spray {
       P[k] += V[k] * dt;
       P[k + 1] += V[k + 1] * dt;
       P[k + 2] += V[k + 2] * dt;
-      const a = 1 - this.life[i] / this.max[i];
+      const a = Math.min(1, 1 - this.life[i] / this.max[i]); // sin pasar de 1: la potencia de un negativo no existe y el iPhone pinta la gota de negro
       P[k + 3] = this.size[i] * (0.45 + K.grow * Math.sqrt(a));
       F[k] = this.dens[i] * Math.min(1, a * 14) * (1 - a) ** (t === MIST ? 1.6 : 0.9);
       if (t === MIST) V[k + 3] = height(P[k], P[k + 2]);
