@@ -37,6 +37,11 @@ kbd { font: 600 14px/1 'Barlow Condensed', sans-serif; display: inline-block; pa
 .pos span { font: italic 600 44px/1 'Barlow Condensed', sans-serif; margin-left: 5px; }
 .time { position: absolute; left: 50%; top: 24px; transform: translateX(-50%); text-align: center; display: grid; gap: 7px; font-size: 21px; }
 .time b { font-size: 50px; }
+#delta { font-weight: 700; margin-left: 6px; }
+#delta:empty { display: none; }
+#delta.good { color: #7fe3ff; }
+#delta.bad { color: #ff9a80; }
+#version { position: fixed; right: max(14px, env(safe-area-inset-right)); bottom: max(8px, env(safe-area-inset-bottom)); margin: 0; font-size: 15px; opacity: .75; }
 #map { position: absolute; right: 24px; top: 18px; width: 176px; height: 143px; }
 .speed { position: absolute; right: 36px; bottom: 28px; width: 290px; text-align: right; }
 .num b { font-size: 122px; }

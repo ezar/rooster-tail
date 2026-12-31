@@ -14,9 +14,10 @@ import { Input } from './input.js';
 import { FixedLoop } from './loop.js';
 import { Race } from './sim/race.js';
 import { COURSES } from './sim/courses.js';
+import { Ghosts, Lap } from './sim/ghost.js';
 import { MODELS } from './sim/ski.js';
 import { Track } from './sim/track.js';
-import { fmt, Records } from './storage.js';
+import { fmt, GhostStore, Records } from './storage.js';
 import { bindTouch } from './touch.js';
 
 const $ = (id) => document.getElementById(id);
@@ -40,6 +41,8 @@ async function boot() {
   await new Promise((r) => setTimeout(r));
   let track = new Track(COURSES[params.get('circuito')] || COURSES.cala);
   const tracks = { [track.course.id]: track }, records = new Records(), input = new Input(), audio = new Audio(), hud = new Hud(track), loop = new FixedLoop();
+  const ghosts = new Ghosts(new GhostStore((text) => Lap.unpack(text, MODELS)));
+  $('version').textContent = `Versión ${__VERSION__}`;
   audio.prepare();
   audio.setStorm(track.course.id === 'trueno');
   let gfx;
@@ -93,6 +96,7 @@ async function boot() {
     gfx.setRace(race);
     gfx.setMode('race');
     hud.reset();
+    ghosts.start(race, track.course.id, model);
     releaseAll();
     show('hud');
     audio.start(); // al final: si el sonido falla, la carrera empieza igual
@@ -168,6 +172,12 @@ async function boot() {
   drawCourse();
 
   $('start').onclick = $('again').onclick = $('restart').onclick = () => start();
+  const drawGhost = () => ($('ghostToggle').textContent = records.ghost ? 'Quitar fantasma' : 'Mostrar fantasma');
+  $('ghostToggle').onclick = () => {
+    records.ghost = !records.ghost;
+    drawGhost();
+  };
+  drawGhost();
   $('resume').onclick = () => pause(false);
   $('quit').onclick = $('back').onclick = menu;
   $('tPause').onclick = () => pause(true);
@@ -238,6 +248,11 @@ async function boot() {
       alpha = loop.advance(dt, () => {
         if (mode === 'menu') race.clock = -9; // el menú es una parrilla que nunca arranca
         race.step(cmd);
+        const done = mode === 'race' && ghosts.step(race);
+        if (done) {
+          records.submit(kind('lap'), done.time); // la vuelta cuenta aunque luego se abandone la carrera
+          hud.lap(records.ghost ? done : { ...done, delta: null, saved: false });
+        }
       });
     }
     for (const e of race.events.splice(0)) {
@@ -251,16 +266,14 @@ async function boot() {
       resultsAt = 0;
       const p = race.player;
       let record = false;
-      if (!race.autopilot) {
-        record = records.submit(kind('race'), p.finish);
-        records.submit(kind('lap'), Math.min(...p.laps));
-      }
+      if (!race.autopilot) record = records.submit(kind('race'), p.finish);
       hud.results(race, record, records.best(kind('race')));
       show('results');
       $('again').focus();
     }
-    gfx.frame(alpha, paused ? 0 : Math.min(dt, 0.1));
-    if (mode === 'race') hud.update(race);
+    const ghost = mode === 'race' && records.ghost ? ghosts.now(race, paused ? 1 : alpha) : null;
+    gfx.frame(alpha, paused ? 0 : Math.min(dt, 0.1), ghost);
+    if (mode === 'race') hud.update(race, ghost, ghosts.delta);
     audio.update(race, paused || mode === 'menu');
   }
 
@@ -277,6 +290,6 @@ async function boot() {
       $('loading').classList.add('done');
     }
   });
-  globalThis.__game = { frame, start, pickCourse, get track() { return track; }, get race() { return race; }, gfx, input, get mode() { return mode; }, get paused() { return paused; } };
+  globalThis.__game = { frame, ghosts, start, pickCourse, get track() { return track; }, get race() { return race; }, gfx, input, get mode() { return mode; }, get paused() { return paused; } };
 }
 boot();
