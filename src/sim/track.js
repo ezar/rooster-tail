@@ -121,8 +121,8 @@ export class Track {
   /** Dentro del bucle (isla) o fuera. */
   inside(x, z) {
     let c = false;
-    for (let i = 0, j = this.n - 8; i < this.n; j = i, i += 8) {
-      const a = this.pts[i], b = this.pts[j] || this.pts[0];
+    for (let i = 0, j = Math.floor((this.n - 1) / 8) * 8; i < this.n; j = i, i += 8) {
+      const a = this.pts[i], b = this.pts[j];
       if (a.z > z !== b.z > z && x < ((b.x - a.x) * (z - a.z)) / (b.z - a.z) + a.x) c = !c;
     }
     return c;
@@ -131,16 +131,16 @@ export class Track {
   /** Altura del terreno en metros; negativa = bajo el agua. La costa empieza pasado WALL. */
   ground(x, z) {
     const d = this.distance(x, z) - WALL - 1;
-    if (d < 0) return Math.max(-9, d * 0.35 - 0.2);
     const isle = this.inside(x, z);
     // Fuera del bucle, el norte queda abierto al mar.
     const open = isle ? 1 : smoothstep(-70, 40, z + (Math.abs(x) - 300) * 0.25);
+    if (d < 0) return lerp(-9, Math.max(-9, d * 0.35 - 0.2), open);
     const n = fbm(x * 0.014 + 5, z * 0.014 + 9, 5);
     const ridge = Math.abs(fbm(x * 0.03, z * 0.03, 4) - 0.5) * 2;
     const beach = Math.min(d, 9) * 0.13;
     const rise = smoothstep(7, isle ? 60 : 130, d - (n - 0.5) * 22);
     const top = isle ? 34 : 62;
     const h = beach + rise * top * (0.25 + n * 1.1) + rise * ridge * 9;
-    return lerp(-9, h, open) - (1 - open) * 1;
+    return lerp(-9, h, open);
   }
 }

@@ -102,3 +102,35 @@ test('un mortal completo cuenta como acrobacia y se aterriza', () => {
   assert.deepEqual(w.events.map((e) => e.type), ['trick', 'land']);
   assert.ok(s.boost > 0.35);
 });
+
+test('la corriente arrastra una moto parada', () => {
+  const s = new Ski(), w = flat();
+  w.flow = (x, z, o) => ((o.x = 1.5), (o.z = 0), o);
+  run(s, idle, 5, w);
+  assert.ok(s.vx > 0.8, `${s.vx}`);
+});
+
+test('al arrancar levanta el morro y luego planea', () => {
+  const s = new Ski(), w = flat();
+  let hump = 0;
+  for (let i = 0; i < 1200; i++) {
+    s.step(DT, { ...idle, throttle: 1 }, w);
+    hump = Math.max(hump, s.pitch);
+  }
+  assert.ok(hump > s.pitch + 0.05, `${hump} vs ${s.pitch}`);
+});
+
+test('caer de morro lo clava y frena más que caer plano', () => {
+  const drop = (pitch) => {
+    const s = new Ski(), w = flat();
+    s.vz = 22; s.y = 2.5; s.pitch = pitch;
+    for (let i = 0; i < 160; i++) {
+      s.step(DT, { ...idle, throttle: 1 }, w);
+      if (s.airT > 0) { s.pitch = pitch; s.pitchV = 0; }
+    }
+    return { v: s.speed, dig: w.events.some((e) => e.type === 'dig'), crash: s.crashed > 0 };
+  };
+  const flatDrop = drop(0.05), nose = drop(-0.7);
+  assert.ok(nose.dig && !flatDrop.dig && !nose.crash);
+  assert.ok(nose.v < flatDrop.v - 2.5, `${nose.v} vs ${flatDrop.v}`);
+});

@@ -1,0 +1,133 @@
+import * as THREE from 'three/webgpu';
+import {
+  Discard, Fn, cameraViewMatrix, dFdx, dFdy, float, mix, normalWorldGeometry, positionView, positionWorld, property, smoothstep, texture, vec2, vec3, vec4,
+} from 'three/tsl';
+import lightMap from '../../assets/luz.webp?inline';
+import reliefMap from '../../assets/relieve.webp?inline';
+import soilMap from '../../assets/suelo.webp?inline';
+import waterMap from '../../assets/agua.webp?inline';
+import { image } from './models.js';
+
+const C = (h) => vec3(...new THREE.Color(h).toArray());
+
+/** Texturas del terreno y luz horneada en Blender, más las funciones de sombreado que comparten suelo, rocas y agua. */
+export async function loadGround(track, light = false) {
+  const [lit, relief, soil, water] = await Promise.all([
+    image(lightMap), image(reliefMap, light ? 1024 : 0), image(soilMap, light ? 512 : 0), image(waterMap, light ? 512 : 0),
+  ]);
+  for (const t of [soil, water]) t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  const { x0, z0, c, nx, nz } = track.field;
+  const uvOf = (p) => p.sub(vec2(x0, z0)).div(vec2((nx - 1) * c, (nz - 1) * c));
+  // Fuera del mapa, sol pleno
+  const outside = (u) => u.x.lessThan(0).or(u.x.greaterThan(1)).or(u.y.lessThan(0)).or(u.y.greaterThan(1));
+  const light2 = Fn(([p]) => {
+    const u = uvOf(p).toVar();
+    return outside(u).select(vec2(1), texture(lit, u).level(0).rg);
+  });
+  /** Altura de la roca vista desde los tres ejes. */
+  const rockAt = (p, n, scale) => {
+    const w = n.abs().pow(4).toVar(), q = p.div(scale);
+    return texture(soil, q.zy).r.mul(w.x).add(texture(soil, q.xy).r.mul(w.z)).add(texture(soil, q.xz).r.mul(w.y)).div(w.x.add(w.y).add(w.z));
+  };
+  /** Relieve a partir de una altura en metros, con derivadas de pantalla. Devuelve la normal en mundo. */
+  const bump = (N, h) => {
+    const sx = dFdx(positionWorld).toVar(), sy = dFdy(positionWorld).toVar();
+    const r1 = sy.cross(N).toVar(), r2 = N.cross(sx), det = sx.dot(r1).toVar();
+    const grad = r1.mul(dFdx(h)).add(r2.mul(dFdy(h))).mul(det.sign());
+    return N.mul(det.abs().max(1e-6)).sub(grad).normalize();
+  };
+  return {
+    soil, water, relief, uvOf, light2, rockAt, bump, light,
+    sunAt: (p) => light2(p).x,
+    toView: (n) => cameraViewMatrix.mul(vec4(n, 0)).xyz.normalize(),
+  };
+}
+
+export const ROCK_LIGHT = C('#b3866a'), ROCK_DARK = C('#54443f');
+
+export function createLand(track, ground) {
+  const { nx, nz, x0, z0, c } = track.field, k = ground.light ? 1 : 2;
+  const w = (nx - 1) * k + 1, h = (nz - 1) * k + 1, s = c / k;
+  const H = new Float32Array(w * h), map = new Int32Array(w * h).fill(-1), pos = [], idx = [];
+  for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) H[j * w + i] = track.ground(x0 + i * s, z0 + j * s);
+  const vert = (i, j) => {
+    const o = j * w + i;
+    if (map[o] < 0) {
+      map[o] = pos.length / 3;
+      pos.push(x0 + i * s, H[o], z0 + j * s);
+    }
+    return map[o];
+  };
+  // En trozos de unos 160 m, para no dibujar lo que queda a la espalda
+  const g0 = new THREE.BufferGeometry(), group = new THREE.Group(), step = Math.round(160 / s), chunks = [];
+  for (let J = 0; J < h - 1; J += step) for (let I = 0; I < w - 1; I += step) {
+    const from = idx.length;
+    for (let j = J; j < Math.min(J + step, h - 1); j++) for (let i = I; i < Math.min(I + step, w - 1); i++) {
+      const o = j * w + i;
+      if (Math.max(H[o], H[o + 1], H[o + w], H[o + w + 1]) < -0.8) continue;
+      const a = vert(i, j), b = vert(i + 1, j), d = vert(i, j + 1), e = vert(i + 1, j + 1);
+      idx.push(a, d, b, b, d, e);
+    }
+    if (idx.length > from) chunks.push(idx.slice(from));
+  }
+  g0.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g0.setIndex(idx);
+  g0.computeVertexNormals();
+
+  const m = new THREE.MeshStandardNodeMaterial({ metalness: 0 });
+  // El color se evalúa primero y deja listo lo que piden después la normal, la rugosidad y la oclusión
+  const gN = property('vec3', 'groundN'), gRough = property('float', 'groundRough'), gOcc = property('float', 'groundOcc');
+  m.colorNode = Fn(() => {
+    Discard(positionWorld.y.lessThan(-0.7));
+    const P = positionWorld, u = ground.uvOf(P.xz).toVar(), N0 = normalWorldGeometry.toVar();
+    const rel = texture(ground.relief, u).toVar();
+    const inland = smoothstep(1, 3, P.y).toVar();
+    const grad = rel.xy.sub(0.5).mul(3).mul(inland);
+    const N1 = vec3(N0.x.div(N0.y).sub(grad.x), 1, N0.z.div(N0.y).sub(grad.y)).normalize().toVar();
+    const cavity = rel.z.sub(0.5).mul(6).toVar();
+
+    const big = texture(ground.water, P.xz.div(90)).b.toVar(), mid = texture(ground.water, P.xz.div(23)).b.toVar();
+    const rock = ground.rockAt(P, N1, 9).toVar(), fine = ground.rockAt(P, N1, 2.3).toVar();
+    const sandT = texture(ground.soil, P.xz.div(3.6)).g.toVar(), scrubT = texture(ground.soil, P.xz.div(5.5)).b.toVar();
+
+    // Reparto: arena abajo, roca en lo empinado, matorral en el resto
+    const wSand = smoothstep(3.4, 1.5, P.y.add(big.sub(0.5).mul(2.2)).add(rock.sub(0.5))).toVar();
+    const wRock = smoothstep(0.86, 0.7, N1.y.add(scrubT.sub(0.5).mul(0.16)).add(mid.sub(0.5).mul(0.16))).mul(wSand.oneMinus()).toVar();
+    const strata = P.y.mul(1.7).add(big.mul(9)).sin().mul(0.5).add(0.5);
+    const rockC = mix(ROCK_DARK, mix(ROCK_LIGHT, C('#cdaa8a'), strata.mul(0.55)), rock.mul(0.75).add(fine.mul(0.35)));
+    const sandC = mix(C('#c99a68'), C('#edcda0'), sandT.mul(0.6).add(mid.mul(0.45)));
+    const earth = mix(C('#8a6a42'), C('#a98a55'), mid);
+    const green = mix(C('#2c3a1e'), C('#66703a'), scrubT.mul(0.8).add(big.mul(0.25)));
+    const scrubC = mix(earth, green, smoothstep(0.22, 0.5, scrubT.add(mid.sub(0.5).mul(0.7))));
+    const col = mix(mix(scrubC, rockC, wRock), sandC, wSand).toVar();
+    col.mulAssign(cavity.mul(0.35).add(1).clamp(0.55, 1.3));
+    // Arena mojada junto al agua
+    const wet = smoothstep(0.75, 0.15, P.y).toVar();
+    col.mulAssign(mix(float(1), float(0.5), wet));
+
+    const height = mix(mix(scrubT.mul(0.34), rock.mul(0.5).add(fine.mul(0.12)), wRock), sandT.mul(mix(float(0.035), float(0.006), wet)).mul(smoothstep(60, 12, positionView.z.negate())), wSand);
+    gN.assign(ground.toView(ground.bump(N1, height)));
+    gRough.assign(mix(float(0.95), float(0.55), wet));
+    gOcc.assign(ground.light2(P.xz).y.mul(scrubT.mul(wRock.oneMinus()).mul(wSand.oneMinus()).mul(0.35).add(0.75)).clamp(0, 1));
+    return col;
+  })();
+  m.normalNode = gN;
+  m.roughnessNode = gRough;
+  m.aoNode = gOcc;
+  m.receivedShadowNode = Fn(([shadow]) => shadow.mul(ground.sunAt(positionWorld.xz)));
+
+  for (const list of chunks) {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', g0.attributes.position);
+    g.setAttribute('normal', g0.attributes.normal);
+    g.setIndex(list);
+    const box = new THREE.Box3(), v = new THREE.Vector3();
+    for (const i of list) box.expandByPoint(v.fromBufferAttribute(g0.attributes.position, i));
+    g.boundingBox = box;
+    g.boundingSphere = box.getBoundingSphere(new THREE.Sphere());
+    const mesh = new THREE.Mesh(g, m);
+    mesh.receiveShadow = true;
+    group.add(mesh);
+  }
+  return group;
+}

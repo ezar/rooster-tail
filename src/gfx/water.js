@@ -85,7 +85,7 @@ function shoreTexture(track) {
   return t;
 }
 
-export function createWater(track, skyTex, reflTex) {
+export function createWater(track, skyTex, reflTex, land) {
   const time = uniform(0), center = uniform(new THREE.Vector2()), wakeCenter = uniform(new THREE.Vector2()), useRefl = uniform(1);
   const wakeData = new Uint16Array(WAKE_N * WAKE_N * 2);
   const wakeTex = new THREE.DataTexture(wakeData, WAKE_N, WAKE_N, THREE.RGFormat, THREE.HalfFloatType);
@@ -143,9 +143,12 @@ export function createWater(track, skyTex, reflTex) {
     const wk = texture(wakeTex, u).level(0).toVar();
     const tap = (x, y) => texture(wakeTex, u.add(vec2(x * e, y * e))).level(0).r;
     const wg = vec2(tap(1, 0).sub(tap(-1, 0)), tap(0, 1).sub(tap(0, -1))).div(2 * WAKE_CELL).mul(ww);
+    // Rachas: manchas de viento que rizan el agua y dejan otras zonas como un espejo
+    const gust = texture(land.water, p.div(210).add(vec2(time.mul(0.006), time.mul(0.0035)))).b.mul(0.65).add(texture(land.water, p.div(71).sub(vec2(time.mul(0.008), 0))).b.mul(0.35)).toVar();
+    const breeze = smoothstep(0.3, 0.68, gust).mul(1.15).add(0.45);
     const d1 = texture(detail, p.div(5.3).add(vec2(time.mul(0.05), time.mul(0.034))));
     const d2 = texture(detail, p.yx.div(17).add(vec2(time.mul(-0.021), time.mul(0.026))));
-    const dg = d1.xy.mul(0.055).add(d2.yx.mul(0.05));
+    const dg = d1.xy.mul(0.055).add(d2.yx.mul(0.05)).mul(breeze);
     const slope = g.add(wg).add(dg).toVar();
     const N = normalize(vec3(slope.x.negate(), 1, slope.y.negate())).toVar();
 
@@ -163,12 +166,24 @@ export function createWater(track, skyTex, reflTex) {
     // Color del agua
     const { x0, z0, c, nx, nz } = track.field;
     const ground = texture(shore, p.sub(vec2(x0, z0)).div(c).add(0.5).div(vec2(nx, nz))).level(0).r.toVar();
-    const shallow = smoothstep(-6.5, -0.2, ground).toVar();
-    const deep = mix(vec3(0.006, 0.052, 0.078), vec3(0.03, 0.27, 0.27), shallow);
+    const lamp = land.light2(p).toVar(), sunny = lamp.x;
+    // Fondo de arena visto a través del agua: refracción, absorción por colores y cáusticas
+    const depth = positionWorld.y.sub(ground).max(0).toVar();
+    const seen = p.sub(V.xz.div(V.y.max(0.25)).mul(depth.min(3)).mul(0.42)).add(slope.mul(depth.min(2.5)).mul(0.8)).toVar();
+    const sand = texture(land.soil, seen.div(3.6)).g.mul(0.35).add(0.75);
+    const weed = smoothstep(0.54, 0.72, texture(land.water, seen.div(47)).b).mul(smoothstep(0.8, 2.2, depth));
+    const wob2 = vec2(time.mul(0.032), time.mul(0.021));
+    const c1 = texture(land.water, seen.div(6.1).add(wob2)).g, c2 = texture(land.water, seen.yx.div(7.7).sub(wob2)).g;
+    const caustic = c1.min(c2).mul(4.2).pow(1.35).mul(smoothstep(0.05, 0.8, depth)).mul(depth.mul(-0.33).exp()).mul(sunny.mul(0.8).add(0.2));
+    const bed = mix(vec3(0.62, 0.45, 0.28), vec3(0.05, 0.075, 0.03), weed).mul(sand).mul(vec3(0.52, 0.5, 0.52).add(vec3(0.75, 0.5, 0.3).mul(caustic)).add(vec3(0.3, 0.17, 0.08).mul(sunny)));
+    const path = depth.mul(float(1).add(V.y.max(0.2).reciprocal().mul(0.35)));
+    const through = path.mul(vec3(-0.62, -0.17, -0.2)).exp();
+    const turbid = mix(vec3(0.006, 0.052, 0.078), vec3(0.018, 0.2, 0.215), smoothstep(-8.5, -1.2, ground)).mul(sunny.mul(0.3).add(0.7));
+    const deep = mix(turbid, bed, through);
     const sunFlat = normalize(vec3(SUN.x, 0, SUN.z));
     const back = V.negate().dot(sunFlat).max(0).pow(2);
     const crest = positionWorld.y.mul(0.55).add(slope.length().mul(0.9)).clamp(0, 1.3);
-    const sss = vec3(0.03, 0.34, 0.27).mul(crest.mul(back.mul(0.8).add(0.2))).mul(0.75);
+    const sss = vec3(0.03, 0.34, 0.27).mul(crest.mul(back.mul(0.8).add(0.2))).mul(0.75).mul(sunny.mul(0.75).add(0.25));
     const body = deep.add(sss);
 
     const col = mix(body, refl, fres).toVar();
@@ -176,11 +191,11 @@ export function createWater(track, skyTex, reflTex) {
     // Destello del sol
     const sh = R.dot(uniform(SUN)).max(0).toVar();
     const glint = sh.pow(520).mul(9).add(sh.pow(70).mul(0.42));
-    col.addAssign(vec3(1, 0.58, 0.27).mul(glint));
+    col.addAssign(vec3(1, 0.58, 0.27).mul(glint).mul(sunny));
 
     // Espuma
-    const f1 = texture(detail, p.div(4.1).add(slope.mul(0.05))).b;
-    const f2 = texture(detail, p.div(9.7).add(vec2(time.mul(0.012), 0))).b;
+    const f1 = texture(land.water, p.div(6.4).add(slope.mul(0.06))).r;
+    const f2 = texture(land.water, p.yx.div(12.3).add(vec2(time.mul(0.008), 0))).r;
     const lace = f1.mul(0.62).add(f2.mul(0.5)).toVar();
     const wakeFoam = wk.g.mul(ww).toVar();
     const cap = smoothstep(0.62, 1.5, positionWorld.y.sub(wk.r).add(g.length().mul(0.8))).mul(0.5).mul(smoothstep(500, 120, dist));
@@ -188,7 +203,7 @@ export function createWater(track, skyTex, reflTex) {
     const beach = smoothstep(-1.1, 0.1, swash).mul(0.9);
     const amount = wakeFoam.mul(1.25).add(cap).add(beach).clamp(0, 1.25).toVar();
     const foam = smoothstep(amount.oneMinus(), amount.oneMinus().add(0.38), lace).mul(smoothstep(0.02, 0.2, amount)).toVar();
-    const lit = N.dot(uniform(SUN)).max(0).mul(vec3(1.25, 0.72, 0.42)).add(vec3(0.42, 0.42, 0.52));
+    const lit = N.dot(uniform(SUN)).max(0).mul(vec3(1.7, 0.98, 0.56)).mul(sunny).add(f1.mul(0.12)).add(vec3(0.42, 0.42, 0.52));
     col.assign(mix(col, lit.mul(0.92), foam.mul(0.9)));
     // Agua aireada bajo la estela
     col.addAssign(vec3(0.02, 0.13, 0.12).mul(wakeFoam.mul(foam.oneMinus())));

@@ -24,9 +24,9 @@ const FINISH = {
   boot: ['#17171a', 0.5, 0, 0.2, 0], sole: ['#8d8d8d', 0.85, 0, 0, 0], helmet: ['#ffffff', 0.22, 0.08, 1, 1], helmet_dark: ['#0c0c0e', 0.6, 0, 0, 0], visor: ['#2a2136', 0.05, 1, 1, 0],
 };
 
-const bytes = (url) => Uint8Array.from(atob(url.slice(url.indexOf(',') + 1)), (c) => c.charCodeAt(0));
+export const bytes = (url) => Uint8Array.from(atob(url.slice(url.indexOf(',') + 1)), (c) => c.charCodeAt(0));
 
-async function image(url, size) {
+export async function image(url, size) {
   const bmp = await createImageBitmap(new Blob([bytes(url)], { type: 'image/webp' }), size ? { resizeWidth: size, resizeHeight: size, resizeQuality: 'high' } : undefined);
   const t = new THREE.Texture(bmp);
   t.flipY = false;

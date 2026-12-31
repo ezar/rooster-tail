@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu';
-import { attribute, float, mix, mx_noise_float, positionGeometry, select, texture, uniform, uv } from 'three/tsl';
+import { Fn, attribute, float, mix, mx_noise_float, positionGeometry, positionWorld, select, texture, uniform, uv } from 'three/tsl';
 
 const v3 = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
 const A = v3(), B = v3(), X = v3(), Y = v3(), Z = v3();
@@ -17,7 +17,7 @@ function joint(p, q, a, b, pole, out) {
 }
 
 /** Pintura, neopreno, goma y metal en un solo material: los colores del piloto entran como uniformes. */
-function finish(model, main, accent, suit) {
+function finish(model, main, accent, suit, sunAt) {
   const m = new THREE.MeshPhysicalNodeMaterial();
   const c1 = uniform(new THREE.Color(main)), c2 = uniform(new THREE.Color(accent)), c3 = uniform(new THREE.Color(suit));
   const pbr = attribute('pbr', 'vec4'), kind = pbr.w, mask = texture(model.mask, uv());
@@ -32,6 +32,8 @@ function finish(model, main, accent, suit) {
   m.metalnessNode = pbr.y;
   m.clearcoatNode = pbr.z.mul(occ.smoothstep(0.05, 0.6));
   m.clearcoatRoughnessNode = float(0.07).add(grime.abs().mul(0.8));
+  // Bajo la sombra horneada de la isla la moto pierde sol, pero nunca del todo: tiene que seguir leyéndose
+  if (sunAt) m.receivedShadowNode = Fn(([shadow]) => shadow.mul(mix(float(0.42), float(1), sunAt(positionWorld.xz))));
   m.envMapIntensity = 1;
   return m;
 }
@@ -53,7 +55,7 @@ export class SkiVisual {
     this.ski = models[id];
     this.pilot = models.piloto;
     this.gripY = HOOD[id] + 0.272;
-    const hull = finish(this.ski, main, accent, suit), cloth = finish(this.pilot, main, accent, suit);
+    const hull = finish(this.ski, main, accent, suit, models.sunAt), cloth = finish(this.pilot, main, accent, suit, models.sunAt);
     this.materials = [hull, cloth];
     const add = (m, parent) => {
       m.castShadow = m.receiveShadow = true;

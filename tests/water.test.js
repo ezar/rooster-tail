@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { waveHeight, waveGrad } from '../src/sim/waves.js';
+import { WAVES, waveFlow, waveHeight, waveGrad } from '../src/sim/waves.js';
 import { Wake } from '../src/sim/wake.js';
 
 test('la pendiente del oleaje coincide con diferencias finitas', () => {
@@ -46,4 +46,34 @@ test('la estela permanece fija en el mundo al mover la ventana', () => {
   assert.equal(w.height(5, 5), a);
   w.recenter(500, 0);
   assert.equal(w.height(500, 0), 0);
+});
+
+test('la corriente de la ola va a favor en la cresta y en contra en el valle', () => {
+  const o = {}, v = WAVES[0], at = (ph) => {
+    // punto donde la ola principal tiene la fase pedida; se promedia para anular el resto
+    let s = 0;
+    for (let n = 0; n < 400; n++) {
+      const d = (ph + n * 2 * Math.PI - v.phase) / v.k;
+      waveFlow(v.dx * d, -400 + v.dz * d - 0, 0, o);
+      const z0 = -400 * v.dz * v.k;
+      s += (o.x * v.dx + o.z * v.dz) * Math.sign(Math.sin(ph + z0));
+    }
+    return s / 400;
+  };
+  assert.ok(at(Math.PI / 2) > 0.1);
+  assert.ok(at(-Math.PI / 2) > 0.1);
+});
+
+test('la estela rebota en la orilla y no entra en tierra', () => {
+  const w = new Wake((x) => (x > 12 ? 1 : 0));
+  w.reset(0, 0);
+  for (let i = 0; i < 12; i++) w.disturb(6, 0, -2, 0, 1.5);
+  let back = 0;
+  for (let i = 0; i < 300; i++) {
+    w.step(1 / 60);
+    assert.ok(Math.abs(w.height(16, 0)) < 1e-6);
+    back = Math.max(back, Math.abs(w.height(9, 0)));
+  }
+  assert.ok(back > 0.005);
+  assert.ok(w.h.every(Number.isFinite));
 });

@@ -8,7 +8,9 @@ import { bakeSky, createSkyDome, SUN } from './sky.js';
 import { createWater } from './water.js';
 import { createWorld } from './terrain.js';
 import { SkiVisual } from './skiModel.js';
+import { loadGround } from './ground.js';
 import { loadModels } from './models.js';
+import { loadThings } from './scenery.js';
 import { Spray } from './spray.js';
 
 export const LIVERY = {
@@ -29,7 +31,8 @@ export async function createScene(canvas, track, { forceWebGL = false, light = f
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFShadowMap;
 
-  const models = await loadModels(light);
+  const [models, ground, things] = await Promise.all([loadModels(light), loadGround(track, light), loadThings(light)]);
+  models.sunAt = ground.sunAt;
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(62, 1, 0.15, 6000);
   camera.layers.enable(MIRROR_LAYER);
@@ -43,8 +46,8 @@ export async function createScene(canvas, track, { forceWebGL = false, light = f
 
   const dome = createSkyDome(skyTex);
   const mirrorRT = new THREE.RenderTarget(16, 16, { type: THREE.HalfFloatType, samples: 4 });
-  const water = createWater(track, skyTex, mirrorRT.texture);
-  const world = createWorld(track);
+  const water = createWater(track, skyTex, mirrorRT.texture, ground);
+  const world = createWorld(track, ground, things);
   const spray = new Spray();
   for (const o of [dome, water.mesh, spray.mesh]) {
     o.layers.set(MIRROR_LAYER);
@@ -170,6 +173,7 @@ export async function createScene(canvas, track, { forceWebGL = false, light = f
     const me = e.racer.isPlayer, s = e.racer.ski;
     if (e.type === 'land') burst(s, e.impact), me && ((cam.shake = Math.min(1, e.impact * 0.07)), lens.splash(e.impact * 0.09));
     if (e.type === 'crash') burst(s, 9), me && ((cam.shake = 1), lens.splash(1));
+    if (e.type === 'dig') burst({ ...s, x: s.x + Math.sin(s.yaw) * 1.5, z: s.z + Math.cos(s.yaw) * 1.5 }, 2 + e.power * 0.4), me && ((cam.shake = Math.max(cam.shake, 0.3)), lens.splash(0.7));
     if (e.type === 'bump' && me) cam.shake = Math.max(cam.shake, Math.min(0.7, e.power * 0.05));
     if (e.type === 'rescue' && me) cam.ready = false;
   }
@@ -282,7 +286,7 @@ export async function createScene(canvas, track, { forceWebGL = false, light = f
     sun.position.copy(sun.target.position).addScaledVector(SUN, 150);
     dome.position.copy(camera.position);
     water.update(t, camera.position.x, camera.position.z, race.wake);
-    world.update(t, race.phase === 'finished' || S.mode === 'menu' ? -1 : race.player.gate);
+    world.update(t, race.phase === 'finished' || S.mode === 'menu' ? -1 : race.player.gate, race.world.height);
     lens.update(camera, S.mode === 'menu' ? 0 : dt, race);
     if (S.quality > 0) renderMirror();
     pipeline.render();
