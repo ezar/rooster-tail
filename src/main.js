@@ -35,7 +35,7 @@ async function boot() {
   const track = new Track(), records = new Records(), input = new Input(), audio = new Audio(), hud = new Hud(track), loop = new FixedLoop();
   let gfx;
   try {
-    gfx = await createScene($('view'), track, { forceWebGL: params.has('webgl') || session((s) => s.getItem(SAFE)) === '1' });
+    gfx = await createScene($('view'), track, { light: matchMedia('(pointer: coarse)').matches, forceWebGL: params.has('webgl') || session((s) => s.getItem(SAFE)) === '1' });
     if (gfx.backend === 'WebGPU') {
       gfx.renderer.onDeviceLost = () => {
         if (session((s) => (s.setItem(SAFE, '1'), true))) location.reload();

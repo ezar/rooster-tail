@@ -1,5 +1,6 @@
 import * as THREE from 'three/webgpu';
 import { equirectUV, fog, float, normalize, pass, positionView, positionWorld, cameraPosition, texture, vec3 } from 'three/tsl';
+import { createLens } from './lens.js';
 import { bloom } from 'three/addons/tsl/display/BloomNode.js';
 import { clamp, lerp, wrapAngle } from '../sim/util.js';
 import { CRASH_TIME } from '../sim/ski.js';
@@ -7,6 +8,7 @@ import { bakeSky, createSkyDome, SUN } from './sky.js';
 import { createWater } from './water.js';
 import { createWorld } from './terrain.js';
 import { SkiVisual } from './skiModel.js';
+import { loadModels } from './models.js';
 import { Spray } from './spray.js';
 
 export const LIVERY = {
@@ -19,7 +21,7 @@ export const LIVERY = {
 };
 const MIRROR_LAYER = 1; // objetos excluidos del reflejo plano (agua, cielo, partículas)
 
-export async function createScene(canvas, track, { forceWebGL = false } = {}) {
+export async function createScene(canvas, track, { forceWebGL = false, light = false } = {}) {
   const renderer = new THREE.WebGPURenderer({ canvas, antialias: false, forceWebGL, powerPreference: 'high-performance' });
   await renderer.init();
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -27,12 +29,13 @@ export async function createScene(canvas, track, { forceWebGL = false } = {}) {
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFShadowMap;
 
+  const models = await loadModels(light);
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(62, 1, 0.15, 6000);
   camera.layers.enable(MIRROR_LAYER);
   const skyTex = bakeSky();
   scene.environment = skyTex;
-  scene.environmentIntensity = 0.75;
+  scene.environmentIntensity = 1.05;
   const viewDir = normalize(positionWorld.sub(cameraPosition));
   const haze = texture(skyTex, equirectUV(normalize(vec3(viewDir.x, 0.03, viewDir.z)))).level(3).rgb;
   const amount = float(1).sub(positionView.length().mul(-0.00085).exp()).pow(1.6);
@@ -52,20 +55,24 @@ export async function createScene(canvas, track, { forceWebGL = false } = {}) {
   const sun = new THREE.DirectionalLight('#ffb27a', 4.2);
   sun.castShadow = true;
   sun.shadow.mapSize.set(2048, 2048);
-  Object.assign(sun.shadow.camera, { left: -45, right: 45, top: 45, bottom: -45, near: 1, far: 320 });
-  sun.shadow.bias = -0.0006;
-  sun.shadow.normalBias = 0.05;
+  Object.assign(sun.shadow.camera, { left: -24, right: 24, top: 24, bottom: -24, near: 1, far: 320 });
+  sun.shadow.bias = -0.0003;
+  sun.shadow.normalBias = 0.022;
+  sun.shadow.radius = 2.2;
   scene.add(sun, sun.target);
   // Relleno suave desde la bahía para que las motos no queden a contraluz total.
-  const fill = new THREE.DirectionalLight('#a9bdf0', 1.5);
+  const fill = new THREE.DirectionalLight('#b9c6f2', 1.9);
   fill.position.set(0.4, 0.7, 1);
   scene.add(fill);
+  // Rebote del mar turquesa y de la arena sobre las partes bajas
+  scene.add(new THREE.HemisphereLight('#c9b6d6', '#2f7f86', 0.55));
 
   const pipeline = new THREE.RenderPipeline(renderer);
   const scenePass = pass(scene, camera, { samples: 4 });
   const color = scenePass.getTextureNode();
   const glow = bloom(color, 0.32, 0.55, 1.15);
-  pipeline.outputNode = color.add(glow);
+  const lens = createLens(color, glow, SUN);
+  pipeline.outputNode = lens.full;
 
   const mirrorCam = new THREE.PerspectiveCamera();
   const clear = new THREE.Color(0, 0, 0);
@@ -102,7 +109,7 @@ export async function createScene(canvas, track, { forceWebGL = false } = {}) {
     }
     race = next;
     visuals = race.racers.map((r) => {
-      const v = new SkiVisual(r.base.id, ...LIVERY[r.name]);
+      const v = new SkiVisual(models, r.base.id, ...LIVERY[r.name]);
       scene.add(v.root);
       return v;
     });
@@ -122,6 +129,8 @@ export async function createScene(canvas, track, { forceWebGL = false } = {}) {
   function setQuality(q) {
     S.quality = clamp(q, 0, 2);
     water.useRefl.value = S.quality > 0 ? 1 : 0;
+    pipeline.outputNode = S.quality > 0 ? lens.full : lens.light;
+    pipeline.needsUpdate = true;
     resize();
   }
 
@@ -159,8 +168,8 @@ export async function createScene(canvas, track, { forceWebGL = false } = {}) {
   function onEvent(e) {
     if (!race || !e.racer) return;
     const me = e.racer.isPlayer, s = e.racer.ski;
-    if (e.type === 'land') burst(s, e.impact), me && (cam.shake = Math.min(1, e.impact * 0.07));
-    if (e.type === 'crash') burst(s, 9), me && (cam.shake = 1);
+    if (e.type === 'land') burst(s, e.impact), me && ((cam.shake = Math.min(1, e.impact * 0.07)), lens.splash(e.impact * 0.09));
+    if (e.type === 'crash') burst(s, 9), me && ((cam.shake = 1), lens.splash(1));
     if (e.type === 'bump' && me) cam.shake = Math.max(cam.shake, Math.min(0.7, e.power * 0.05));
     if (e.type === 'rescue' && me) cam.ready = false;
   }
@@ -260,6 +269,8 @@ export async function createScene(canvas, track, { forceWebGL = false } = {}) {
       if (Math.abs(s.roll - p.roll) > 2) st.roll = s.roll;
       v.root.position.set(st.x, st.y, st.z);
       v.root.rotation.set(-st.pitch, st.yaw, st.roll, 'YXZ');
+      const far = Math.hypot(st.x - camera.position.x, st.z - camera.position.z);
+      v.setDetail(S.quality === 0 || far > (r.isPlayer ? 40 : S.quality > 1 ? 13 : 6) ? 1 : 0);
       updateRider(r, v, st, dt, alpha);
       if (dt > 0) emitSpray(r, st, dt);
       if (r.isPlayer) mine = { ...st, s };
@@ -272,6 +283,7 @@ export async function createScene(canvas, track, { forceWebGL = false } = {}) {
     dome.position.copy(camera.position);
     water.update(t, camera.position.x, camera.position.z, race.wake);
     world.update(t, race.phase === 'finished' || S.mode === 'menu' ? -1 : race.player.gate);
+    lens.update(camera, S.mode === 'menu' ? 0 : dt, race);
     if (S.quality > 0) renderMirror();
     pipeline.render();
   }

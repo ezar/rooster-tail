@@ -25,6 +25,14 @@ npm run build    # dist/index.html, un único archivo jugable
 En móviles y tabletas salen mandos en pantalla: gas automático, pulgar izquierdo para girar y botones de
 Turbo, Salto y Freno. En el aire, Salto + deslizar hace una acrobacia.
 
+## Modelos 3D (Blender)
+
+Motos y piloto se generan con scripts de Blender y se hornean a `assets/`. En `blender/` están los scripts y un
+`.blend` por modelo para abrirlo y mirarlo. Los `.blend` son una salida: para que un cambio llegue al juego hay que
+hacerlo en el script y volver a hornear (Python 3.13 con `pip install bpy pillow scikit-image fonttools brotli`):
+
+    cd blender && python bake.py equilibrada   # agil | equilibrada | rapida | piloto
+
 ## Dónde tocar
 
 - `src/sim/ski.js`: manejo y las tres motos (`MODELS`).
