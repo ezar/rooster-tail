@@ -162,7 +162,7 @@ function banner() {
   g.textAlign = 'center';
   g.textBaseline = 'middle';
   g.letterSpacing = '26px';
-  g.fillText('MAREJADA', 1024, 96);
+  g.fillText('ROOSTER TAIL', 1024, 96);
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;
   t.anisotropy = 8;

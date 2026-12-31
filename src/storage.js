@@ -1,4 +1,4 @@
-const KEY = 'marejada.v1';
+const KEY = 'marejada.v1'; // nombre antiguo del juego: se mantiene para no perder récords guardados
 
 /** Récords del navegador. Si el almacenamiento falla o está corrupto, se juega sin récord. */
 export class Records {

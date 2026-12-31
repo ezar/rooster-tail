@@ -1,4 +1,4 @@
-# Marejada
+# Rooster Tail
 
 Carreras de motos de agua en el navegador: dos vueltas a Cala Brava contra cinco rivales.
 Three.js (WebGPU, con WebGL 2 como alternativa), física propia a 120 Hz y sonido sintetizado con Web Audio.
