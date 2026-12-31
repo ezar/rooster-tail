@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { echo, engineLoop, LAYERS, mallet, RATE, shoreLoop, slap, sprayLoop, waterLoop, windLoop } from '../src/dsp.js';
+import { echo, engineLoop, filter, LAYERS, mallet, RATE, shoreLoop, slap, sprayLoop, waterLoop, windLoop } from '../src/dsp.js';
 
 const peak = (x) => x.reduce((m, v) => Math.max(m, Math.abs(v)), 0);
 const step = (x) => x.reduce((m, v, i) => (i ? Math.max(m, Math.abs(v - x[i - 1])) : 0), 0);
@@ -31,4 +31,12 @@ test('golpes y avisos acaban en silencio', () => {
 test('el eco de la cala no amplifica', () => {
   const e = Math.sqrt(echo(1).reduce((s, v) => s + v * v, 0));
   assert.ok(e > 0.3 && e < 1.1, `${e}`);
+});
+
+test('el motor se oye en altavoces pequeños: buena parte de su energía pasa de 350 Hz', () => {
+  const E = (x) => x.reduce((s, v) => s + v * v, 0);
+  for (const rpm of LAYERS) {
+    const x = engineLoop(rpm), part = E(filter(filter(x, 'hp', 350, 0.7, true), 'hp', 350, 0.7, true)) / E(x);
+    assert.ok(part > 0.3, `${rpm}: ${part.toFixed(2)}`);
+  }
 });

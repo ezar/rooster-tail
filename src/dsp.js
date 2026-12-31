@@ -35,7 +35,7 @@ const white = (n, r) => Float32Array.from({ length: n }, () => r() * 2 - 1);
 export function engineLoop(rpm, seed = 1) {
   const r = rng(seed * 97 + Math.round(rpm)), cycle = 120 / rpm, cycles = Math.round(1.7 / cycle), n = Math.round(cycles * cycle * RATE);
   const x = new Float32Array(n), breath = new Float32Array(n), cyl = [1, 0.8, 0.92], loose = 1.6 - 1.1 * Math.min(1, rpm / 7000);
-  const tau = 0.0011 + 0.9 / rpm; // la explosión se acorta al subir de vueltas
+  const tau = 0.0007 + 0.45 / rpm; // la explosión se acorta al subir de vueltas
   let wander = 0;
   for (let c = 0; c < cycles; c++) {
     wander = wander * 0.8 + (r() - 0.5) * 0.12;
@@ -52,9 +52,10 @@ export function engineLoop(rpm, seed = 1) {
   }
   const hiss = white(n, r);
   for (let i = 0; i < n; i++) x[i] += hiss[i] * breath[i] * 0.2;
-  // Escape bajo el agua y casco de fibra: resonancias fijas que no suben con las vueltas
+  // Escape bajo el agua y casco de fibra: resonancias fijas que no suben con las vueltas. El peso va en los medios
+  // (400-1500 Hz): un móvil o un portátil no reproducen los graves y el motor desaparecería bajo el agua.
   const y = new Float32Array(n);
-  for (const [f, q, g] of [[72, 1.6, 1.5], [135, 2.4, 1.25], [240, 3, 1], [430, 3.2, 0.8], [760, 2.8, 0.5], [1350, 2.2, 0.32], [2500, 1.6, 0.16]]) add(y, filter(x, 'bp', f, q, true), g);
+  for (const [f, q, g] of [[72, 1.6, 0.7], [135, 2.4, 0.7], [240, 2.6, 0.9], [430, 2.4, 1.5], [760, 2, 1.7], [1350, 1.8, 1.5], [2500, 1.4, 0.8]]) add(y, filter(x, 'bp', f, q, true), g);
   add(y, filter(x, 'lp', 900, 0.7, true), 0.25);
   // Turbina: silbido muy leve, no un tono puro
   add(y, filter(hiss, 'bp', Math.min(5200, rpm * 0.62), 9, true), 0.035 * (rpm / 7300));
