@@ -2,7 +2,8 @@
 
 ![Rooster Tail](assets/portada.webp)
 
-Carreras de motos de agua en el navegador: dos vueltas a Cala Brava contra cinco rivales.
+Carreras de motos de agua en el navegador: dos vueltas contra cinco rivales, en Cala Brava
+(atardecer, mar de fondo) o en Cabo Trueno (tormenta, olas grandes).
 Three.js (WebGPU, con WebGL 2 como alternativa), física propia a 120 Hz y sonido sintetizado con Web Audio.
 
 **Jugar: https://ezar.github.io/rooster-tail/**
@@ -43,6 +44,7 @@ volver a hornear la luz, porque las sombras de la cala están calculadas de ante
     python scenery.py                      # casas, faro, pinos, rocas, barcas y boyas
     python textures.py                     # roca, arena, matorral, espuma y follaje
     node ../tools/export-scene.mjs /tmp/scene.json && python light.py /tmp/scene.json
+    node ../tools/export-scene.mjs /tmp/trueno.json trueno && python light.py /tmp/trueno.json   # el otro circuito
 
 Las imágenes del menú y la portada son renders de Cycles:
 
@@ -54,8 +56,10 @@ Las imágenes del menú y la portada son renders de Cycles:
 - `src/sim/ski.js`: manejo y las tres motos (`MODELS`).
 - `src/sim/waves.js`: oleaje y corriente. La física y el shader del agua leen los mismos valores.
 - `src/sim/wake.js`: estelas; rebotan en la orilla y mueven motos y boyas.
-- `src/sim/track.js`: trazado (`POINTS`) y boyas (`BUOYS`).
+- `src/sim/courses.js`: circuitos: trazado, boyas, relieve y olas de cada uno.
+- `src/gfx/moods.js`: sol, cielo y colores de cada circuito; `src/gfx/storm.js`: lluvia, rayos y faro.
 - `src/sim/race.js`: vueltas, rivales (`RIVALS`), premios y penalizaciones.
 - `src/gfx/`: agua, cielo, terreno, modelos y salpicaduras. `src/dsp.js`: muestras de sonido generadas al cargar; `src/audio.js`: su mezcla en carrera.
 
-Parámetros de URL: `?webgl` fuerza WebGL 2, `?q=0..2` fija la calidad, `?auto` corre solo.
+Parámetros de URL: `?webgl` fuerza WebGL 2, `?q=0..2` fija la calidad, `?auto` corre solo,
+`?circuito=trueno` empieza en Cabo Trueno.

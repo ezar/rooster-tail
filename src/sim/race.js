@@ -3,7 +3,6 @@ import { MODELS, Ski } from './ski.js';
 import { HALF_WIDTH, Track, WALL } from './track.js';
 import { rng, clamp, smoothstep } from './util.js';
 import { Wake } from './wake.js';
-import { waveFlow, waveHeight } from './waves.js';
 
 export const DT = 1 / 120;
 export const LAPS = 2;
@@ -41,8 +40,8 @@ export class Race {
     this.player = this.racers[5];
     this.wake.reset(this.player.ski.x, this.player.ski.z);
     this.world = {
-      height: (x, z) => waveHeight(x, z, this.time) + this.wake.height(x, z),
-      flow: (x, z, out) => waveFlow(x, z, this.time, out),
+      height: (x, z) => track.sea.height(x, z, this.time) + this.wake.height(x, z),
+      flow: (x, z, out) => track.sea.flow(x, z, this.time, out),
       emit: (type, ski, data) => this.emit(type, this.racers.find((r) => r.ski === ski), data),
     };
     this.racers.forEach((r) => (r.ski.y = this.world.height(r.ski.x, r.ski.z)));

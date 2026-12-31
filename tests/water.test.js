@@ -1,22 +1,24 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { WAVES, waveFlow, waveHeight, waveGrad } from '../src/sim/waves.js';
+import { COURSES } from '../src/sim/courses.js';
 import { Wake } from '../src/sim/wake.js';
+
+const { sea } = COURSES.cala;
 
 test('la pendiente del oleaje coincide con diferencias finitas', () => {
   const g = {};
   for (const [x, z, t] of [[3, -200, 1], [-90, -150, 7.3], [40, 170, 20]]) {
-    waveGrad(x, z, t, g);
+    sea.grad(x, z, t, g);
     const e = 0.01;
-    assert.ok(Math.abs(g.x - (waveHeight(x + e, z, t) - waveHeight(x - e, z, t)) / (2 * e)) < 1e-3);
-    assert.ok(Math.abs(g.z - (waveHeight(x, z + e, t) - waveHeight(x, z - e, t)) / (2 * e)) < 0.02);
+    assert.ok(Math.abs(g.x - (sea.height(x + e, z, t) - sea.height(x - e, z, t)) / (2 * e)) < 1e-3);
+    assert.ok(Math.abs(g.z - (sea.height(x, z + e, t) - sea.height(x, z - e, t)) / (2 * e)) < 0.02);
   }
 });
 
 test('hay más oleaje en mar abierto que en la bahía', () => {
   const range = (z) => {
     let m = 0;
-    for (let i = 0; i < 400; i++) m = Math.max(m, Math.abs(waveHeight(i, z, i * 0.1)));
+    for (let i = 0; i < 400; i++) m = Math.max(m, Math.abs(sea.height(i, z, i * 0.1)));
     return m;
   };
   assert.ok(range(-150) > 2 * range(170));
@@ -49,12 +51,12 @@ test('la estela permanece fija en el mundo al mover la ventana', () => {
 });
 
 test('la corriente de la ola va a favor en la cresta y en contra en el valle', () => {
-  const o = {}, v = WAVES[0], at = (ph) => {
+  const o = {}, v = sea.waves[0], at = (ph) => {
     // punto donde la ola principal tiene la fase pedida; se promedia para anular el resto
     let s = 0;
     for (let n = 0; n < 400; n++) {
       const d = (ph + n * 2 * Math.PI - v.phase) / v.k;
-      waveFlow(v.dx * d, -400 + v.dz * d - 0, 0, o);
+      sea.flow(v.dx * d, -400 + v.dz * d - 0, 0, o);
       const z0 = -400 * v.dz * v.k;
       s += (o.x * v.dx + o.z * v.dz) * Math.sign(Math.sin(ph + z0));
     }

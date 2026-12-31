@@ -125,6 +125,31 @@ export function shoreLoop() {
   return level(y, 0.1);
 }
 
+/** Aguacero: miles de gotas sobre el mar y un fondo de siseo desigual. */
+export function rainLoop() {
+  const n = RATE * 4, y = bubbles(n, 3800, 1400, 7000, 31);
+  add(y, filter(gusty(n, 32, 3, 0.35), 'bp', 4200, 0.35, true), 0.55);
+  add(y, filter(gusty(n, 33, 2, 0.5), 'bp', 900, 0.5, true), 0.3);
+  return level(y, 0.14);
+}
+/** Trueno: chasquido, desgarro y un rodar largo con altibajos. */
+export function thunder(seed) {
+  const r = rng(seed), n = RATE * 5, x = white(n, r), env = new Float32Array(n), claps = Array.from({ length: 9 }, () => [r() ** 1.6 * 2.6, 0.25 + r() * 0.75, 1.6 + r() * 4]);
+  for (let i = 0; i < n; i++) {
+    const t = i / RATE;
+    for (const [at, g, d] of claps) if (t > at) env[i] += g * Math.min(1, (t - at) * 30) * Math.exp(-(t - at) * d);
+  }
+  const y = new Float32Array(n);
+  // Los medios (300-900 Hz) son los que se oyen en un móvil
+  for (const [f, q, g] of [[62, 0.7, 1.6], [150, 0.7, 1.3], [380, 0.7, 1], [850, 0.7, 0.45]]) add(y, filter(x, 'bp', f, q), g);
+  const crack = filter(x, 'bp', 2200, 0.5);
+  for (let i = 0; i < n; i++) y[i] = (y[i] * env[i] + crack[i] * Math.exp((-i / RATE) * 11) * 0.7) * Math.min(1, (n - i) / RATE);
+  let m = 0;
+  for (const v of y) m = Math.max(m, Math.abs(v));
+  for (let i = 0; i < n; i++) y[i] *= 0.9 / m;
+  return y;
+}
+
 /** Golpe del casco contra el agua. big 0…1: del cachete en el rizado al planchazo de un salto. */
 export function slap(big, seed) {
   const r = rng(seed), n = Math.floor(RATE * (0.28 + big * 1.25)), y = new Float32Array(n), x = white(n, r);

@@ -98,9 +98,10 @@ if sys.argv[1] == 'motos':
     sys.exit()
 
 # ================= portada
-from cove import place, terrain, SUN
+from cove import place, sun_of, terrain
 bpy.ops.wm.open_mainfile(filepath=f'{HERE}/escena.blend')
 D = json.load(open(sys.argv[2]))
+SUN = sun_of(D)
 s = bpy.context.scene
 place(D)
 T = terrain(D)

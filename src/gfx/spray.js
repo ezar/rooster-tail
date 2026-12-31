@@ -37,7 +37,7 @@ function puff() {
 
 /** Salpicaduras: partículas balísticas en CPU dibujadas como sprites instanciados. */
 export class Spray {
-  constructor() {
+  constructor(mood) {
     this.pos = new THREE.InstancedBufferAttribute(new Float32Array(N * 4), 4);
     this.fx = new THREE.InstancedBufferAttribute(new Float32Array(N * 2), 2);
     this.vel = new Float32Array(N * 3);
@@ -53,7 +53,7 @@ export class Spray {
     m.rotationNode = f.y;
     const cell = vec2(fract(f.y.mul(7.3)).mul(2).floor(), fract(f.y.mul(3.1)).mul(2).floor());
     const map = texture(puff(), uv().mul(0.96).add(0.02).add(cell).mul(0.5));
-    m.colorNode = Fn(() => vec4(mix(vec3(0.6, 0.55, 0.62), vec3(1.25, 0.95, 0.78), uv().y), map.a.mul(f.x).mul(positionView.z.negate().smoothstep(1.2, 4.5))))();
+    m.colorNode = Fn(() => vec4(mix(vec3(...mood.spray[0]), vec3(...mood.spray[1]), uv().y), map.a.mul(f.x).mul(positionView.z.negate().smoothstep(1.2, 4.5))))();
     this.mesh = new THREE.Sprite(m);
     this.mesh.count = N;
     this.mesh.frustumCulled = false;

@@ -3,8 +3,8 @@ import numpy as np
 from scipy.ndimage import zoom, gaussian_filter, map_coordinates
 from common import *
 
-SUN = Vector(G(-0.5, 0.155, -1)).normalized()       # el mismo sol que src/gfx/sky.js
 K = 3
+sun_of = lambda D: Vector(G(*D['sun'])).normalized()       # el sol de src/gfx/moods.js
 
 
 def relief(D):
