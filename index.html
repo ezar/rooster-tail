@@ -24,11 +24,12 @@
     <li><kbd>Mayús</kbd> peso atrás; suelta en la cresta para saltar</li>
     <li>En el aire, <kbd>Mayús</kbd> + dirección: acrobacia</li>
   </ul>
+  <p id="version"></p>
 </section>
 
 <section id="hud" hidden>
   <div class="pos"><b id="place">6</b><span>/6</span></div>
-  <div class="time"><b id="clock">0:00.00</b><span id="lap">Vuelta 1 de 2</span></div>
+  <div class="time"><b id="clock">0:00.00</b><span><span id="lap">Vuelta 1 de 2</span> <i id="delta"></i></span></div>
   <canvas id="map" width="320" height="260"></canvas>
   <div class="speed">
     <div class="num"><b id="kmh">0</b><span>km/h</span></div>
@@ -52,6 +53,7 @@
   <h2>En pausa</h2>
   <button id="resume" class="go">Seguir</button>
   <button id="restart">Reiniciar carrera</button>
+  <button id="ghostToggle"></button>
   <button id="quit">Cambiar de moto o circuito</button>
 </section>
 

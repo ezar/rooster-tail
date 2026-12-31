@@ -1,6 +1,6 @@
 import * as THREE from 'three/webgpu';
 import { clamp } from '../sim/util.js';
-import { Fn, attribute, float, mix, mx_noise_float, normalMap, output, positionGeometry, positionWorld, select, texture, uniform, uv, vec2, vec3, vec4 } from 'three/tsl';
+import { Fn, attribute, float, mix, mx_noise_float, normalMap, normalView, output, positionGeometry, positionView, positionWorld, select, texture, uniform, uv, vec2, vec3, vec4 } from 'three/tsl';
 
 const v3 = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
 const A = v3(), B = v3(), X = v3(), Y = v3(), Z = v3();
@@ -64,6 +64,14 @@ const FWD = v3(0, 0, 1), RIGHT = v3(1, 0, 0), UP = v3(0, 1, 0);
 /** Cuánto bajar el casco dibujado según lo que sobresale del agua (`gap`, m): asienta al planear y nunca deja la borda sumergida. */
 export const draft = (gap) => clamp(gap < 0 ? gap * 0.85 - 0.03 : gap - 0.03, -0.7, 0.09);
 
+/** Silueta de luz: contornos claros y centro casi transparente. `near` la apaga cuando taparía tu moto. */
+function spectre(near) {
+  const m = new THREE.MeshBasicNodeMaterial({ transparent: true, fog: false });
+  const rim = normalView.dot(positionView.normalize()).abs().oneMinus().clamp(0, 1);
+  m.colorNode = vec4(mix(vec3(0.1, 0.55, 0.85), vec3(0.75, 1.15, 1.3), rim), rim.mul(0.62).add(0.3).mul(near).mul(positionView.z.negate().smoothstep(2, 6)));
+  return m;
+}
+
 export class SkiVisual {
   constructor(models, id, main, accent, suit) {
     this.root = new THREE.Group();
@@ -106,6 +114,22 @@ export class SkiVisual {
     this.fallen = null;
     this.t = Math.random() * 9;
     this.pose(0, 0, 0, 0, 1);
+  }
+
+  /** Convierte la moto en fantasma: sin sombra, sin reflejo y translúcida. */
+  haunt(layer) {
+    this.near = uniform(0);
+    const m = spectre(this.near);
+    for (const old of this.materials) old.dispose();
+    this.materials = [m];
+    this.root.traverse((o) => {
+      o.layers.set(layer);
+      if (!o.isMesh) return;
+      o.material = m;
+      o.castShadow = o.receiveShadow = false;
+      o.renderOrder = 7;
+    });
+    return this;
   }
 
   /** 0 = detalle completo · 1 = lejano o móvil. */

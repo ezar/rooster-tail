@@ -333,7 +333,22 @@ export async function createScene(canvas, first, { forceWebGL = false, light = f
 
   const st = { x: 0, y: 0, z: 0, yaw: 0, pitch: 0, roll: 0 };
   const lights = Array.from({ length: 6 }, () => ({ x: 0, y: 0, z: 0, yaw: 0, pitch: 0, lit: true })); // la propia, primero
-  function frame(alpha, dt) {
+  let spirit = null; // fantasma de tu mejor vuelta
+  function updateGhost(g, mine, dt) {
+    if (spirit && (!g || spirit.model !== g.model || spirit.root.parent !== stage.scene)) {
+      spirit.root.removeFromParent();
+      if (g && spirit.model !== g.model) spirit.dispose(), (spirit = null);
+    }
+    if (!g) return;
+    if (!spirit) (spirit = new SkiVisual(models, g.model, '#fff', '#fff', '#fff').haunt(MIRROR_LAYER)), (spirit.model = g.model);
+    if (!spirit.root.parent) stage.scene.add(spirit.root);
+    spirit.root.position.set(g.x, g.y, g.z);
+    spirit.root.rotation.set(-g.pitch, g.yaw, g.roll, 'YXZ');
+    spirit.setDetail(S.quality > 1 ? 0 : 1);
+    spirit.near.value = clamp((Math.hypot(g.x - mine.x, g.z - mine.z) - 1.3) / 3, 0, 1);
+    spirit.pose(dt, clamp(g.roll * 1.6, -1, 1), 0, clamp((g.up - 0.5) * 2, 0, 1), 1);
+  }
+  function frame(alpha, dt, ghost = null) {
     const { sun, dome, water, world, spray, storm } = stage;
     const t = lerp(race.prevTime, race.time, alpha);
     let mine;
@@ -361,6 +376,7 @@ export async function createScene(canvas, first, { forceWebGL = false, light = f
       spray.eye.value.set(race.player.ski.vx, 0, race.player.ski.vz);
       spray.update(dt, race.world.height);
     }
+    updateGhost(ghost, mine, dt);
     updateCamera(mine, mine.s, dt);
     const fwd = S.mode === 'menu' ? 0 : 14;
     sun.target.position.set(mine.x + Math.sin(cam.yaw) * fwd, 0, mine.z + Math.cos(cam.yaw) * fwd);

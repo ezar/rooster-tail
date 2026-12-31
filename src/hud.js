@@ -4,6 +4,9 @@ import { fmt } from './storage.js';
 const $ = (id) => document.getElementById(id);
 const set = (el, v) => el.textContent !== v && (el.textContent = v);
 
+/** Diferencia con signo: −0.42 es ir por delante. */
+const gap = (d) => `${d < 0 ? '−' : '+'}${Math.abs(d).toFixed(2)}`;
+
 export class Hud {
   constructor(track) {
     this.map = $('map').getContext('2d');
@@ -27,11 +30,14 @@ export class Hud {
     this.goUntil = 0;
   }
 
-  update(race) {
+  update(race, ghost, delta = null) {
     const r = race.player, s = r.ski;
     set($('place'), String(r.place));
     set($('clock'), fmt(r.finish || Math.max(0, race.clock)));
     set($('lap'), `Vuelta ${r.lap} de ${LAPS}`);
+    const d = $('delta');
+    set(d, ghost && delta !== null ? gap(delta) : '');
+    d.className = delta < 0 ? 'good' : 'bad';
     set($('kmh'), String(Math.round(s.speed * 3.6)));
     $('turbo').style.width = `${(s.boost * 100).toFixed(1)}%`;
     $('turboBox').className = `turbo${s.boosting ? ' on' : ''}${s.limp > 0 ? ' limp' : ''}`;
@@ -45,10 +51,10 @@ export class Hud {
       this.warned = warn;
       this.big(warn, 'warn');
     }
-    this.#drawMap(race);
+    this.#drawMap(race, ghost);
   }
 
-  #drawMap(race) {
+  #drawMap(race, ghost) {
     const g = this.map;
     g.clearRect(0, 0, 320, 260);
     g.lineJoin = 'round';
@@ -68,6 +74,17 @@ export class Hud {
       g.stroke();
     };
     for (const r of race.racers) if (!r.isPlayer) dot(r.ski.x, r.ski.z, 7, '#8fd0d6');
+    if (ghost) {
+      const [a, b] = this.xy(ghost.x, ghost.z);
+      g.beginPath();
+      g.arc(a, b, 8, 0, 7);
+      g.lineWidth = 7;
+      g.strokeStyle = '#1b1522';
+      g.stroke();
+      g.lineWidth = 4;
+      g.strokeStyle = '#7fe3ff';
+      g.stroke();
+    }
     dot(race.player.ski.x, race.player.ski.z, 11, '#f2482f');
   }
 
@@ -100,8 +117,13 @@ export class Hud {
       case 'land': if (!e.good) this.say('Mala caída', 'bad'); else if (e.tricks || e.airT > 0.9) this.say(e.tricks ? 'Acrobacia clavada' : 'Buen aterrizaje', 'good'); break;
       case 'crash': this.say('¡Piloto al agua!', 'bad'); break;
       case 'wakejump': this.say('Estela saltada', 'good'); break;
-      case 'lap': this.say(`Vuelta: ${fmt(e.time)}`); break;
     }
+  }
+
+  /** Vuelta completada: tiempo, diferencia con el fantasma y si queda como fantasma nuevo. */
+  lap({ lap, time, delta, saved }) {
+    this.say(`Vuelta: ${fmt(time)}${delta === null ? '' : ` (${gap(delta)})`}`, delta < 0 ? 'good' : '');
+    if (saved) this.say(delta === null ? 'Fantasma grabado' : 'Fantasma superado', 'good');
   }
 
   results(race, record, best) {
