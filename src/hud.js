@@ -54,6 +54,19 @@ export class Hud {
     this.#drawMap(race, ghost);
   }
 
+  /** Nombres sobre las motos de otras personas. `screen` pasa de mundo a píxeles. */
+  tags(race, screen) {
+    const box = $('tags'), others = race.shared ? race.humans.filter((r) => !r.isPlayer) : [];
+    while (box.children.length > others.length) box.lastChild.remove();
+    others.forEach((r, i) => {
+      const el = box.children[i] || box.appendChild(document.createElement('span'));
+      set(el, r.name);
+      const q = screen(r.ski.x, r.ski.y + 2.5, r.ski.z), on = q && q.d < 170;
+      el.hidden = !on;
+      if (on) (el.style.transform = `translate(${q.x.toFixed(1)}px, ${q.y.toFixed(1)}px) translate(-50%, -100%)`), (el.style.opacity = Math.min(1, (190 - q.d) / 90).toFixed(2));
+    });
+  }
+
   #drawMap(race, ghost) {
     const g = this.map;
     g.clearRect(0, 0, 320, 260);
@@ -73,7 +86,7 @@ export class Hud {
       g.strokeStyle = '#1b1522';
       g.stroke();
     };
-    for (const r of race.racers) if (!r.isPlayer) dot(r.ski.x, r.ski.z, 7, '#8fd0d6');
+    for (const r of race.racers) if (!r.isPlayer) dot(r.ski.x, r.ski.z, r.human ? 9 : 7, r.human ? '#ffd373' : '#8fd0d6');
     if (ghost) {
       const [a, b] = this.xy(ghost.x, ghost.z);
       g.beginPath();
@@ -126,10 +139,9 @@ export class Hud {
     if (saved) this.say(delta === null ? 'Fantasma grabado' : 'Fantasma superado', 'good');
   }
 
-  /** `points`: los que da cada puesto, si la carrera es de campeonato. */
-  results(race, record, best, points = null, duel = null) {
+  table(race, points = null) {
     const rows = race.results(), me = race.player.place;
-    $('resTitle').textContent = me === 1 ? 'Has ganado' : `Has quedado ${me}.º`;
+    if (race.shared) $('resTitle').textContent = me === 1 ? 'Has ganado' : `Has quedado ${me}.º`;
     $('table').replaceChildren(...rows.map((r, i) => {
       const li = document.createElement('li');
       if (r.isPlayer) li.className = 'me';
@@ -140,6 +152,14 @@ export class Hud {
       li.append(...cells);
       return li;
     }));
+  }
+
+  /** `points`: los que da cada puesto, si la carrera es de campeonato. */
+  results(race, record, best, points = null, duel = null) {
+    const me = race.player.place;
+    $('again').disabled = $('again').hidden = false;
+    $('resTitle').textContent = me === 1 ? 'Has ganado' : `Has quedado ${me}.º`;
+    this.table(race, points);
     $('table').classList.toggle('scored', !!points);
     const d = duel ? race.player.finish - duel.time : 0, own = record ? 'Nuevo récord personal' : best ? `Tu récord: ${fmt(best)}` : '';
     if (duel) $('resTitle').textContent = d < 0 ? '¡Reto superado!' : 'Reto perdido';

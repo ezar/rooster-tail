@@ -29,7 +29,7 @@
   <div id="courses" role="radiogroup" aria-label="Elige circuito"></div>
   <div id="skis" role="radiogroup" aria-label="Elige moto"></div>
   <dl id="stats"></dl>
-  <div class="row"><button id="start" class="go">Correr</button><button id="cupOpen" class="go alt">Campeonato</button></div>
+  <div class="row"><button id="start" class="go">Correr</button><button id="cupOpen" class="go alt">Campeonato</button><button id="friends" class="go alt">Con amigos</button></div>
   <div class="mine"><p id="best"></p><button id="dareBest" class="link" hidden>Retar a un amigo</button></div>
   <p id="touchHelp">La moto acelera sola. Desliza el pulgar izquierdo para girar. Mantén Salto y suéltalo en la cresta; en el aire, mantenlo y desliza para una acrobacia. <span id="rotate">Mejor con el móvil en horizontal.</span></p>
   <ul class="keys">
@@ -51,6 +51,7 @@
     <span class="cap" id="turboText">Turbo</span>
   </div>
   <div id="buoy"></div>
+  <div id="tags"></div>
   <div id="feed" aria-live="polite"></div>
   <div id="big"></div>
 </section>
@@ -64,7 +65,7 @@
 </section>
 
 <section id="pause" class="sheet" hidden>
-  <h2>En pausa</h2>
+  <h2 id="pauseTitle">En pausa</h2>
   <button id="resume" class="go">Seguir</button>
   <button id="restart">Reiniciar carrera</button>
   <button id="ghostToggle"></button>
@@ -87,6 +88,25 @@
   <div class="row"><button id="send" class="go">Enviar el reto</button><button id="shareBack">Volver</button></div>
   <p id="sent" role="status"></p>
   <textarea id="link" readonly rows="3" aria-label="Enlace del reto" hidden></textarea>
+</section>
+
+<section id="room" class="sheet" hidden>
+  <h2 id="roomTitle"></h2>
+  <p id="roomText" role="status"></p>
+  <div class="cols">
+    <ol id="players"></ol>
+    <div id="roomSet">
+      <label for="nick">Tu nombre</label>
+      <input id="nick" class="field" maxlength="14" autocomplete="nickname" enterkeyhint="done" placeholder="Opcional">
+      <span>Tu moto</span>
+      <div id="roomSkis" class="chips" role="radiogroup" aria-label="Tu moto"></div>
+      <span id="roomCourseLabel">Circuito</span>
+      <div id="roomCourses" class="chips" role="radiogroup" aria-label="Circuito"></div>
+    </div>
+  </div>
+  <div class="row"><button id="roomGo" class="go"></button><button id="invite" class="go alt">Invitar</button><button id="roomBack"></button></div>
+  <p id="roomNote" role="status"></p>
+  <textarea id="roomLink" class="field" readonly rows="2" aria-label="Enlace de la sala" hidden></textarea>
 </section>
 
 <section id="duel" class="sheet" hidden>

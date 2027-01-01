@@ -204,7 +204,7 @@ export async function createScene(canvas, first, { forceWebGL = false, light = f
     clearRace();
     race = next;
     visuals = race.racers.map((r) => {
-      const v = new SkiVisual(models, r.base.id, ...LIVERY[r.name]);
+      const v = new SkiVisual(models, r.base.id, ...(LIVERY[r.look] || Object.values(LIVERY)[(r.look + 5) % 6]));
       stage.scene.add(v.root);
       return v;
     });
@@ -465,11 +465,19 @@ export async function createScene(canvas, first, { forceWebGL = false, light = f
     pipeline.render();
   }
 
+  /** Punto del mundo en píxeles de pantalla y su distancia; null si queda detrás. */
+  const onScreen = new THREE.Vector3();
+  function screen(x, y, z) {
+    const d = onScreen.set(x, y, z).distanceTo(camera.position);
+    onScreen.project(camera);
+    return onScreen.z > 1 ? null : { x: (onScreen.x * 0.5 + 0.5) * innerWidth, y: (0.5 - onScreen.y * 0.5) * innerHeight, d };
+  }
+
   enter(stage);
   resize();
   addEventListener('resize', resize);
   return {
-    renderer, camera, state: S, setRace, setCourse, setPodium,
+    renderer, camera, screen, state: S, setRace, setCourse, setPodium,
     get spray() { return stage.spray; },
     get stage() { return stage; },
     set onThunder(f) { onThunder = f; },

@@ -61,6 +61,8 @@ Las imágenes del menú y la portada son renders de Cycles:
 - `src/sim/wake.js`: estelas; rebotan en la orilla y mueven motos y boyas.
 - `src/sim/courses.js`: circuitos: trazado, boyas, relieve y olas de cada uno.
 - `src/gfx/moods.js`: sol, cielo y colores de cada circuito; `src/gfx/storm.js`: lluvia, rayos y faro; `src/gfx/night.js`: farolas, balizas encendidas y luces de las motos.
+- `src/net/`: las salas de amigos. `link.js` conecta los navegadores directamente (WebRTC con PeerJS; su servicio público solo los presenta), `room.js` lleva la sala sin saber cómo viajan los mensajes (por eso se prueba sin red, y se podría cambiar `link.js` por un servidor) y `rooms.js` es la pantalla. Cada equipo simula su moto; quien crea la sala lleva el reloj y los rivales automáticos. Si cambian los mensajes, sube `PROTOCOL`.
+- `src/sim/remote.js`: la moto de otra persona: misma física, corregida unas 15 veces por segundo hacia su estado real.
 - `src/sim/duel.js`: los retos: comprime una carrera entera en unos 1.500 caracteres de enlace (`#reto=…`), sin servidor, y la reconstruye para correr contra ella. Si cambia el trazado de un circuito o el formato, sube `VERSION`.
 - `src/sim/ghost.js`: el fantasma: graba cada vuelta y repite la mejor (una para la salida, otra lanzada), guardada en el navegador.
 - `src/sim/cup.js`: el campeonato: orden de llegada de cada carrera, puntos y clasificación. El podio y los fuegos están en `src/gfx/podium.js`.
