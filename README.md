@@ -74,5 +74,5 @@ El menú enseña el número de versión: es el primero de `version` en `package.
 
 `public/miniatura.jpg` es la imagen que sale al compartir el enlace.
 
-Parámetros de URL: `?webgl` fuerza WebGL 2, `?q=0..2` fija la calidad, `?auto` corre solo,
+Parámetros de URL: `?webgl` fuerza WebGL 2, `?webgpu` prueba WebGPU en iPhone y iPad (allí se usa WebGL por un fallo de Safari), `?q=0..2` fija la calidad, `?auto` corre solo,
 `?circuito=trueno` empieza en Cabo Trueno y `?circuito=luna`, en Puerto Luna.
