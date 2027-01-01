@@ -87,7 +87,7 @@ export async function createScene(canvas, first, { forceWebGL = false, light = f
     }
     const night = mood.night ? createNight({ place: world.place, track, lighthouse: world.lighthouse, calm }) : null;
     if (night) scene.add(night.group);
-    return { night, lampAt: ground.lampAt, mood, dir, scene, dome, water, world, spray, sun, bounce, flash, storm, sunAt: ground.sunAt, shadeAt: ground.shadeAt };
+    return { night, lampAt: ground.lampAt, mood, dir, scene, dome, water, world, spray, sun, fill, bounce, flash, storm, sunAt: ground.sunAt, shadeAt: ground.shadeAt };
   }
 
   const stages = new Map();
@@ -157,8 +157,13 @@ export async function createScene(canvas, first, { forceWebGL = false, light = f
     visuals = [];
   }
   let stand = null; // podio del campeonato
+  /** De noche, los del podio apenas se verían: sube las luces mientras dura. */
+  function spotlight(k) {
+    for (const [l, i] of [[stage.sun, stage.mood.key[1]], [stage.bounce, stage.mood.bounce[2]], [stage.fill, stage.mood.fill[1] * 0.6]]) l.intensity = i * k;
+  }
   function clearPodium() {
     if (!stand) return;
+    spotlight(1);
     stand.podium.group.removeFromParent();
     stand.podium.dispose();
     stand.sky?.mesh.removeFromParent();
@@ -168,7 +173,7 @@ export async function createScene(canvas, first, { forceWebGL = false, light = f
   /** Sube a los tres primeros al podio y deja a los demás flotando al lado. Necesita una carrera recién creada. */
   function setPodium(order, party) {
     clearPodium();
-    const at = race.track.at(4, 0), yaw = Math.atan2(stage.dir.x, stage.dir.z) + 0.55, podium = createPodium(); // de cara a la luz
+    const at = race.track.at(38, 0), yaw = Math.atan2(stage.dir.x, stage.dir.z) + 0.55, podium = createPodium(); // de cara a la luz
     podium.group.position.set(at.x, 0, at.z);
     podium.group.rotation.y = yaw;
     stage.scene.add(podium.group);
@@ -179,6 +184,7 @@ export async function createScene(canvas, first, { forceWebGL = false, light = f
       stand.sky.across.set(Math.cos(yaw), 0, -Math.sin(yaw));
       stage.scene.add(stand.sky.mesh);
     }
+    spotlight(stage.night ? 1.9 : 1.1);
     S.mode = 'podium';
   }
   function poseOnStand(r, v, dt) {
@@ -343,13 +349,13 @@ export async function createScene(canvas, first, { forceWebGL = false, light = f
       return;
     }
     if (S.mode === 'podium') {
-      const a = stand.yaw + Math.sin(stand.t * 0.2) * 0.22, tall = camera.aspect < 1, d = (tall ? 15 : 10.5) - 2 * Math.exp(-stand.t * 0.5);
+      const a = stand.yaw + Math.sin(stand.t * 0.2) * 0.22, tall = camera.aspect < 1, d = (tall ? 19 : 10.5) - 2 * Math.exp(-stand.t * 0.5);
       camera.fov = 46;
       camera.up.set(0, 1, 0);
       camera.position.set(stand.x + Math.sin(a) * d, 2.5, stand.z + Math.cos(a) * d);
       // La tabla ocupa la izquierda (o la mitad de abajo, en vertical): el podio va al hueco libre
       const o = tall ? 0 : -2.3;
-      camera.lookAt(stand.x + Math.cos(a) * o, tall ? -0.6 : 2.9, stand.z - Math.sin(a) * o);
+      camera.lookAt(stand.x + Math.cos(a) * o, tall ? -2.6 : 2.9, stand.z - Math.sin(a) * o);
       camera.updateProjectionMatrix();
       return;
     }

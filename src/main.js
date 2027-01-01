@@ -104,7 +104,7 @@ async function boot() {
     hud.reset();
     ghosts.start(race, track.course.id, model);
     releaseAll();
-    $('quit').textContent = cup ? 'Dejar el campeonato para luego' : 'Cambiar de moto o circuito';
+    $('quit').textContent = cup ? (cup.races.length ? 'Dejar el campeonato para luego' : 'Salir del campeonato') : 'Cambiar de moto o circuito';
     show('hud');
     if (cup) hud.say(`${track.course.name}: carrera ${cup.races.length + 1} de ${cup.courses.length}`);
     audio.start(); // al final: si el sonido falla, la carrera empieza igual
@@ -158,7 +158,7 @@ async function boot() {
     audio.fanfare(place === 1);
     hud.cup(cup, COURSES, ME);
     $('cup').classList.add('podium');
-    $('cupTitle').textContent = place === 1 ? '¡Has ganado el campeonato!' : `${place}.º del campeonato`;
+    $('cupTitle').textContent = place === 1 ? '¡Campeonato ganado!' : `${place}.º del campeonato`;
     $('cupText').textContent = best ? 'Es tu mejor campeonato.' : '';
     $('cupGo').textContent = 'Volver al menú';
     $('cupNew').hidden = false;
