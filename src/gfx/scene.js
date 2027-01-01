@@ -180,7 +180,7 @@ export async function createScene(canvas, first, { forceWebGL = false, light = f
     stand = { podium, order, yaw, x: at.x, z: at.z, y: race.world.height(at.x, at.z), t: 0, sky: null };
     if (party) {
       stand.sky = new Fireworks({ light, calm, onBoom: (k) => onBoom?.(k) });
-      stand.sky.center.set(at.x - Math.sin(yaw) * 120, 0, at.z - Math.cos(yaw) * 120);
+      stand.sky.center.set(at.x - Math.sin(yaw) * 105, 0, at.z - Math.cos(yaw) * 105);
       stand.sky.across.set(Math.cos(yaw), 0, -Math.sin(yaw));
       stage.scene.add(stand.sky.mesh);
     }
@@ -355,7 +355,7 @@ export async function createScene(canvas, first, { forceWebGL = false, light = f
       camera.position.set(stand.x + Math.sin(a) * d, 2.5, stand.z + Math.cos(a) * d);
       // La tabla ocupa la izquierda (o la mitad de abajo, en vertical): el podio va al hueco libre
       const o = tall ? 0 : -2.3;
-      camera.lookAt(stand.x + Math.cos(a) * o, tall ? -2.6 : 2.9, stand.z - Math.sin(a) * o);
+      camera.lookAt(stand.x + Math.cos(a) * o, tall ? -2.6 : 3.3, stand.z - Math.sin(a) * o);
       camera.updateProjectionMatrix();
       return;
     }

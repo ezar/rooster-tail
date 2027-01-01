@@ -65,21 +65,22 @@ const TINTS = [[1, 0.28, 0.16], [1, 0.72, 0.25], [0.35, 0.85, 1], [0.55, 1, 0.5]
 export class Fireworks {
   constructor({ light, calm, onBoom }) {
     const N = (this.N = light ? 700 : 1400);
-    Object.assign(this, { onBoom, sparks: light ? 70 : 130, every: calm ? 2.6 : 0.95, next: 0, wait: 0.4, center: new THREE.Vector3(), across: new THREE.Vector3() });
+    Object.assign(this, { onBoom, sparks: light ? 70 : 130, every: calm ? 2.4 : 0.55, next: 0, wait: 0.4, center: new THREE.Vector3(), across: new THREE.Vector3() });
     const A = (k) => new THREE.InstancedBufferAttribute(new Float32Array(N * k), k);
     this.pos = A(4); // centro y tamaño
     this.vel = A(4);
     this.tone = A(4); // color y brillo
     this.life = new Float32Array(N);
+    this.size = new Float32Array(N);
     this.max = new Float32Array(N).fill(1);
     const p = instancedDynamicBufferAttribute(this.pos), v = instancedDynamicBufferAttribute(this.vel), c = instancedDynamicBufferAttribute(this.tone);
     const m = new THREE.SpriteNodeMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false });
     const fly = cameraViewMatrix.mul(vec4(v.xyz, 0)).xy, pace = fly.length();
     m.positionNode = p.xyz;
-    m.scaleNode = vec2(p.w, p.w.mul(pace.mul(0.22).clamp(0, 5).add(1)));
+    m.scaleNode = vec2(p.w, p.w.mul(pace.mul(0.13).clamp(0, 3.5).add(1)));
     m.rotationNode = atan(fly.x.negate(), fly.y.add(1e-4)); // sin 0/0 cuando no se mueve
     const d = uv().sub(0.5).length().mul(2).oneMinus().clamp(0, 1);
-    m.colorNode = vec4(c.rgb.mul(d.mul(d)).add(d.smoothstep(0.6, 1).mul(0.8)).mul(c.w), 1);
+    m.colorNode = vec4(c.rgb.mul(d.mul(d).mul(0.9)).add(c.rgb.add(0.12).mul(d.smoothstep(0.45, 0.95).mul(1.1))).mul(c.w), 1);
     this.mesh = new THREE.Sprite(m);
     this.mesh.count = N;
     this.mesh.frustumCulled = false;
@@ -87,8 +88,8 @@ export class Fireworks {
   }
 
   #burst() {
-    const q = Math.random, side = (q() - 0.5) * 110, x = this.center.x + this.across.x * side, z = this.center.z + this.across.z * side, y = 38 + q() * 30;
-    const tint = TINTS[Math.floor(q() * TINTS.length)], two = TINTS[Math.floor(q() * TINTS.length)], power = 17 + q() * 9, ring = q() < 0.3;
+    const q = Math.random, side = (q() - 0.5) * 82, x = this.center.x + this.across.x * side, z = this.center.z + this.across.z * side, y = 33 + q() * 20;
+    const tint = TINTS[Math.floor(q() * TINTS.length)], two = TINTS[Math.floor(q() * TINTS.length)], power = 24 + q() * 12, ring = q() < 0.3;
     for (let i = 0; i < this.sparks; i++) {
       const k = this.next;
       this.next = (k + 1) % this.N;
@@ -96,8 +97,17 @@ export class Fireworks {
       this.pos.setXYZW(k, x, y, z, 1);
       this.vel.setXYZW(k, Math.cos(a) * r * w, u * w, Math.sin(a) * r * w, 0);
       this.tone.setXYZW(k, ...(i % 3 ? tint : two), 0);
-      this.life[k] = this.max[k] = 1.5 + q() * 0.9;
+      this.life[k] = this.max[k] = 1.7 + q() * 1.1;
+      this.size[k] = 1.5;
     }
+    // Destello al abrirse
+    const k = this.next;
+    this.next = (k + 1) % this.N;
+    this.pos.setXYZW(k, x, y, z, 1);
+    this.vel.setXYZW(k, 0, 0, 0, 0);
+    this.tone.setXYZW(k, ...tint, 0);
+    this.life[k] = this.max[k] = 0.32;
+    this.size[k] = 26;
     this.onBoom?.(0.5 + q() * 0.5);
   }
 
@@ -121,8 +131,8 @@ export class Fireworks {
       P[k] += V[k] * dt;
       P[k + 1] += V[k + 1] * dt;
       P[k + 2] += V[k + 2] * dt;
-      P[k + 3] = 0.55 + 0.45 * fade;
-      T[k + 3] = 5 * fade * (a > 0.55 ? 0.55 + Math.random() * 0.6 : 1); // al apagarse, titilan
+      P[k + 3] = this.size[i] * (0.6 + 0.4 * fade);
+      T[k + 3] = (this.size[i] > 9 ? 1.2 : 5.5) * (1 - a) * (1 - a * 0.5) * (a > 0.55 ? 0.55 + Math.random() * 0.6 : 1); // al apagarse, titilan
     }
     this.pos.needsUpdate = this.vel.needsUpdate = this.tone.needsUpdate = true;
   }
