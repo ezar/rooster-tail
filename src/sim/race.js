@@ -1,4 +1,5 @@
 import { Pilot } from './ai.js';
+import { Remote } from './remote.js';
 import { MODELS, Ski } from './ski.js';
 import { HALF_WIDTH, Track, WALL } from './track.js';
 import { rng, clamp, smoothstep } from './util.js';
@@ -7,12 +8,13 @@ import { Wake } from './wake.js';
 export const DT = 1 / 120;
 export const LAPS = 2;
 export const COUNTDOWN = 3;
-const RIVALS = [
+export const RIVALS = [
   ['Nerea', 'rapida', 1.0], ['Biel', 'equilibrada', 0.985], ['Ximo', 'agil', 0.99], ['Iria', 'equilibrada', 0.955], ['Unai', 'rapida', 0.93],
 ];
 
 export class Race {
-  constructor({ model = 'equilibrada', seed = 7, autopilot = false, track = new Track() } = {}) {
+  /** `grid`: parrilla de una sala, [{ name, model, look, human, skill, remote }]; `me` es tu puesto en ella. */
+  constructor({ model = 'equilibrada', seed = 7, autopilot = false, track = new Track(), grid = null, me = 5 } = {}) {
     const rand = rng(seed);
     this.track = track;
     // Costa para las estelas: solo se mira el terreno más allá del límite navegable
@@ -24,7 +26,7 @@ export class Race {
     this.phase = 'countdown';
     this.autopilot = autopilot;
     this.racers = [];
-    const add = (name, id, skill, isPlayer, slot) => {
+    const add = (name, id, skill, isPlayer, slot, more = {}) => {
       const base = MODELS[id];
       const ski = new Ski({ ...base });
       const s = -9 - (slot % 2) * 6, lat = -15 + slot * 6;
@@ -32,12 +34,17 @@ export class Race {
       ski.place(g.x, 0, g.z, g.yaw);
       this.racers.push({
         name, isPlayer, ski, base, skill, pilot: new Pilot(skill, rand), p: s, idx: s / track.ds, lat, best: s, gate: 0, missed: 0,
-        lap: 1, lapStart: 0, laps: [], finish: 0, place: slot + 1, trail: [], trailAt: 0, wrong: 0, stuck: 0, prev: null, nextWakeJump: 0,
+        lap: 1, lapStart: 0, laps: [], finish: 0, place: slot + 1, trail: [], trailAt: 0, wrong: 0, stuck: 0, prev: null, nextWakeJump: 0, look: name, human: isPlayer, remote: null, cmd: null, ...more,
       });
     };
-    RIVALS.forEach(([n, id, k], i) => add(n, id, k, false, i));
-    add('Tú', model, 1, true, 5);
-    this.player = this.racers[5];
+    this.shared = !!grid;
+    if (grid) grid.forEach((g, i) => add(g.name, g.model, g.skill, i === me, i, { look: g.look, human: g.human, remote: g.remote ? new Remote() : null }));
+    else {
+      RIVALS.forEach(([n, id, k], i) => add(n, id, k, false, i));
+      add('Tú', model, 1, true, 5);
+    }
+    this.player = this.racers[me];
+    this.humans = this.racers.filter((r) => r.human);
     this.wake.reset(this.player.ski.x, this.player.ski.z);
     this.world = {
       height: (x, z) => track.sea.height(x, z, this.time) + this.wake.height(x, z),
@@ -50,6 +57,8 @@ export class Race {
   }
 
   emit(type, racer, data) {
+    // La caída de otra persona la decide su equipo, no el aterrizaje que salga aquí
+    if (type === 'crash' && racer?.remote?.live(this.clock) && !data?.told) return;
     if (racer && (type === 'land' || type === 'crash')) {
       // La caída hunde el agua y lanza un anillo de olas
       const s = racer.ski, k = Math.min(1, (data?.impact || 6) / 12);
@@ -94,19 +103,64 @@ export class Race {
   }
 
   #stepRacer(r, input) {
+    if (r.remote?.live(this.clock)) return this.#stepRemote(r);
     const s = r.ski, auto = !r.isPlayer || this.autopilot || r.finish;
     let inp = auto ? r.pilot.drive(DT, r, this) : input;
     if (this.phase === 'countdown') inp = { ...IDLE };
     if (!r.isPlayer) {
       // Ayuda leve: los rivales no se escapan ni se quedan descolgados.
-      const gap = this.player.p - r.p;
+      const gap = (this.shared ? this.humans.reduce((a, h) => a + h.p, 0) / this.humans.length : this.player.p) - r.p;
       s.model.vmax = r.base.vmax * r.skill * (1 + clamp(gap * 0.0007, -0.05, 0.05));
     }
     if (r.finish) inp.throttle *= 0.55;
+    r.cmd = inp;
     s.step(DT, inp, this.world);
     this.#walls(r);
     this.#progress(r, inp);
     this.#wakeJump(r);
+  }
+
+  #stepRemote(r) {
+    const s = r.ski, N = r.remote, o = N.st, T = this.track, down = s.crashed > 0;
+    s.model.vmax = r.base.vmax;
+    s.step(DT, this.phase === 'countdown' ? IDLE : o.cmd, this.world);
+    if (N.steer(s, this.clock, DT)) (r.idx = Math.round(o.p / T.ds)), (r.trail.length = 0);
+    if (s.crashed > 0 && !down) this.emit('crash', r, { impact: 6, told: true });
+    const q = T.project(s.x, s.z, r.idx);
+    r.idx = q.i;
+    r.p = q.i * T.ds + clamp(q.along, -T.ds, T.ds);
+    r.lat = q.lat;
+    r.gate = o.gate;
+    r.missed = o.missed;
+    r.finish = o.finish;
+    r.lap = clamp(Math.floor(r.p / T.length) + 1, 1, LAPS);
+    this.#wakeJump(r);
+  }
+
+  /** Salta `gap` segundos que este equipo no ha podido simular (pestaña oculta, llamada): el reloj es común y la moto sigue por la trazada. */
+  skip(gap) {
+    const T = this.track, r = this.player, moving = Math.min(gap, this.clock + gap);
+    this.time += gap;
+    this.clock += gap;
+    if (this.phase === 'countdown' && this.clock >= 0) {
+      this.phase = 'race';
+      this.emit('go', null);
+    }
+    for (const q of this.racers) if (!q.remote && moving > 0 && this.phase !== 'countdown') this.#advance(q, moving * 21);
+    if (this.phase !== 'countdown') this.#rank();
+    this.wake.reset(r.ski.x, r.ski.z);
+    this.snapshot();
+  }
+  #advance(r, d) {
+    const T = this.track, B = T.buoys, s = r.ski, { boost } = s, p = r.p + d, q = T.at(p, T.lineLat(p));
+    s.place(q.x, 0, q.z, q.yaw);
+    s.y = this.world.height(q.x, q.z);
+    s.vx = Math.sin(q.yaw) * 21;
+    s.vz = Math.cos(q.yaw) * 21;
+    s.boost = boost;
+    r.p = p;
+    r.idx = Math.round(p / T.ds);
+    while (B[r.gate % B.length].s + Math.floor(r.gate / B.length) * T.length <= p) r.gate++;
   }
 
   #walls(r) {
@@ -238,13 +292,16 @@ export class Race {
         const dx = b.x - a.x, dz = b.z - a.z, d2 = dx * dx + dz * dz;
         if (d2 > 5.3 || Math.abs(a.y - b.y) > 1.2 || d2 < 1e-6) continue;
         const d = Math.sqrt(d2), nx = dx / d, nz = dz / d, pen = 2.3 - d;
-        a.x -= nx * pen * 0.5; a.z -= nz * pen * 0.5;
-        b.x += nx * pen * 0.5; b.z += nz * pen * 0.5;
+        // En una sala cada equipo mueve solo lo suyo, y más suave: el otro llega con retraso
+        const wa = R[i].remote ? 0 : 1, wb = R[j].remote ? 0 : 1;
+        if (!wa && !wb) continue;
+        a.x -= nx * pen * 0.5 * wa; a.z -= nz * pen * 0.5 * wa;
+        b.x += nx * pen * 0.5 * wb; b.z += nz * pen * 0.5 * wb;
         const vn = (a.vx - b.vx) * nx + (a.vz - b.vz) * nz;
         if (vn > 0) {
-          const k = vn * 0.65;
-          a.vx -= nx * k; a.vz -= nz * k;
-          b.vx += nx * k; b.vz += nz * k;
+          const k = vn * (this.shared ? 0.45 : 0.65);
+          a.vx -= nx * k * wa; a.vz -= nz * k * wa;
+          b.vx += nx * k * wb; b.vz += nz * k * wb;
           if (vn > 2) this.emit('bump', R[i].isPlayer ? R[i] : R[j], { power: vn });
         }
       }

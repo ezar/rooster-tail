@@ -14,12 +14,14 @@ import { Input } from './input.js';
 import { FixedLoop } from './loop.js';
 import { cleanName, Duel, encode, peek } from './sim/duel.js';
 import { Cup, POINTS } from './sim/cup.js';
-import { Race } from './sim/race.js';
+import { DT, Race } from './sim/race.js';
 import { COURSES } from './sim/courses.js';
 import { Ghosts, Lap } from './sim/ghost.js';
 import { MODELS } from './sim/ski.js';
 import { Track } from './sim/track.js';
 import { fmt, GhostStore, Records } from './storage.js';
+import { createRooms } from './net/rooms.js';
+import { isCode } from './net/link.js';
 import { bindTouch } from './touch.js';
 
 const $ = (id) => document.getElementById(id);
@@ -75,8 +77,8 @@ async function boot() {
   gfx.onBoom = (k) => audio.rocket(k);
   gfx.onThunder = (k) => mode === 'race' && !paused && audio.thunder(k);
 
-  let first = true, switching = false, race, mode = 'menu', model = 'equilibrada', paused = false, resultsAt = 0, screen = 'menu', cup = null, duel = null, lastRun = null;
-  const show = (id) => (screen = id, ['menu', 'hud', 'pause', 'results', 'cup', 'share', 'duel']).forEach((s) => ($(s).hidden = s !== id && !(s === 'hud' && id === 'pause')), ($('pad').hidden = id !== 'hud' || !input.touch.active));
+  let first = true, switching = false, race, mode = 'menu', model = 'equilibrada', paused = false, resultsAt = 0, screen = 'menu', cup = null, duel = null, lastRun = null, net = null, redrawAt = 0;
+  const show = (id) => (screen = id, ['menu', 'hud', 'pause', 'results', 'cup', 'share', 'duel', 'room']).forEach((s) => ($(s).hidden = s !== id && !(s === 'hud' && id === 'pause')), ($('pad').hidden = id !== 'hud' || !input.touch.active));
 
   // Cala Brava conserva las claves de siempre para no perder récords guardados
   const kind = (k) => (track.course.id === 'cala' ? k : `${track.course.id}.${k}`);
@@ -85,7 +87,7 @@ async function boot() {
   function menu() {
     mode = 'menu';
     paused = false;
-    cup = duel = null;
+    cup = duel = net = null;
     race = new Race({ model, track });
     gfx.setRace(race);
     gfx.setMode('menu');
@@ -96,29 +98,34 @@ async function boot() {
     show('menu');
     $('start').focus({ preventScroll: true });
   }
-  function start(autopilot = false) {
+  /** `info`: la parrilla de una sala; entonces manda su reloj y no cuentan récords ni fantasmas. */
+  function start(autopilot = false, info = null) {
     if (switching) return;
+    net = info && { t: null };
     mode = 'race';
     paused = false;
     resultsAt = 0;
-    race = new Race({ model, track, seed: (Math.random() * 1e9) | 0, autopilot });
+    race = new Race({ model, track, seed: (Math.random() * 1e9) | 0, autopilot, ...info });
+    if (info) rooms.race(race);
     gfx.setRace(race);
     gfx.setMode('race');
     hud.reset();
-    ghosts.start(race, track.course.id, model, duel);
+    ghosts.start(info ? { autopilot: true } : race, track.course.id, model, duel);
     lastRun = null;
     releaseAll();
-    $('quit').textContent = cup ? (cup.races.length ? 'Dejar el campeonato para luego' : 'Salir del campeonato') : 'Cambiar de moto o circuito';
+    $('pauseTitle').textContent = info ? 'La carrera sigue' : 'En pausa';
+    $('restart').hidden = !!info;
+    $('quit').textContent = info ? 'Salir de la sala' : cup ? (cup.races.length ? 'Dejar el campeonato para luego' : 'Salir del campeonato') : 'Cambiar de moto o circuito';
     show('hud');
-    $('ghostToggle').hidden = !!duel;
+    $('ghostToggle').hidden = !!duel || !!info;
     if (duel) hud.say(`${duel.name || 'Tu rival'}: ${fmt(duel.time)}`);
     if (cup) hud.say(`${track.course.name}: carrera ${cup.races.length + 1} de ${cup.courses.length}`);
     audio.start(); // al final: si el sonido falla, la carrera empieza igual
     document.activeElement?.blur();
   }
   function pause(on) {
-    if (mode !== 'race' || race.phase === 'finished' || paused === on) return;
-    paused = on;
+    if (mode !== 'race' || race.phase === 'finished' || (net ? screen === 'pause' : paused) === on) return;
+    paused = on && !net; // en una sala no se puede parar el tiempo de los demás
     releaseAll();
     show(on ? 'pause' : 'hud');
     if (on) $('resume').focus();
@@ -141,24 +148,26 @@ async function boot() {
   async function send() {
     const name = (records.name = cleanName($('who').value)), { code, time, course } = sharing;
     const url = `${document.querySelector('link[rel=canonical]').href}#reto=${code}${name ? `&de=${encodeURIComponent(name)}` : ''}`;
-    const text = `¿Bajas de ${fmt(time)} en ${course}? Corre contra mi moto en Rooster Tail:`;
+    $('sent').textContent = await share(`¿Bajas de ${fmt(time)} en ${course}? Corre contra mi moto en Rooster Tail:`, url, $('link'));
+  }
+  /** Comparte o copia un enlace; si no se puede, lo enseña en `box`. Devuelve qué ha pasado. */
+  async function share(text, url, box) {
     if (input.touch.active && navigator.share) {
       try {
         await navigator.share({ text, url });
-        $('sent').textContent = 'Reto enviado.';
-        return;
+        return 'Enviado.';
       } catch (e) {
-        if (e?.name === 'AbortError') return; // se ha cerrado el menú de compartir
+        if (e?.name === 'AbortError') return ''; // se ha cerrado el menú de compartir
       }
     }
     try {
       await navigator.clipboard.writeText(`${text} ${url}`);
-      $('sent').textContent = 'Enlace copiado: pégalo donde quieras.';
+      return 'Enlace copiado: pégalo donde quieras.';
     } catch {
-      $('sent').textContent = 'Copia este enlace y envíaselo:';
-      $('link').value = url;
-      $('link').hidden = false;
-      $('link').select();
+      box.value = url;
+      box.hidden = false;
+      box.select();
+      return 'Copia este enlace y envíaselo:';
     }
   }
   function openDuel() {
@@ -167,6 +176,27 @@ async function boot() {
     $('duelGo').hidden = !dare;
     show('duel');
     $(dare ? 'duelGo' : 'duelNo').focus();
+  }
+
+  // --- salas: varias personas en la misma carrera
+  const rooms = createRooms({
+    show, menu, records, share,
+    screen: () => screen, course: () => track.course.id, model: () => model, busy: () => switching, shared: () => race.shared,
+    racing: () => mode === 'race' && race.shared && screen !== 'results',
+    say: (t) => hud.say(t),
+    unlockAudio: () => audio.start(),
+    setModel: (id) => pick(id),
+    setCourse: (id) => pickCourse(id),
+    startRace: (info) => start(false, info),
+    endRace: () => $('record').textContent = 'La sala se ha cerrado.',
+  });
+  /** Avanza la carrera hasta el instante que marca el reloj común. */
+  function follow(dt, cmd) {
+    const room = rooms.room, want = room ? room.clock() : net.t + dt;
+    net.t = net.t === null || Math.abs(want - net.t - dt) > 0.25 ? want : net.t + dt + (want - net.t - dt) * Math.min(1, dt * 2);
+    if (net.t - race.clock > 0.6) race.skip(net.t - race.clock);
+    for (let n = 0; race.clock + DT <= net.t && n < 80; n++) race.step(cmd);
+    return Math.min(1, Math.max(0, (net.t - race.clock) / DT));
   }
 
   // --- campeonato
@@ -280,7 +310,7 @@ async function boot() {
   drawCourse();
 
   $('start').onclick = $('restart').onclick = () => start();
-  $('again').onclick = () => (cup ? showCup(cup) : start());
+  $('again').onclick = () => (race.shared ? rooms.room?.start() : cup ? showCup(cup) : start());
   $('cupOpen').onclick = () => {
     const c = !switching && savedCup();
     if (c) showCup(c);
@@ -300,7 +330,7 @@ async function boot() {
   $('who').onkeydown = (e) => e.key === 'Enter' && $('who').blur();
   $('duelGo').onclick = () => start();
   $('duelNo').onclick = menu;
-  addEventListener('hashchange', () => location.hash.includes('reto=') && location.reload());
+  addEventListener('hashchange', () => /reto=|sala=/.test(location.hash) && location.reload());
   const drawGhost = () => ($('ghostToggle').textContent = records.ghost ? 'Quitar fantasma' : 'Mostrar fantasma');
   $('ghostToggle').onclick = () => {
     records.ghost = !records.ghost;
@@ -308,7 +338,8 @@ async function boot() {
   };
   drawGhost();
   $('resume').onclick = () => pause(false);
-  $('quit').onclick = $('back').onclick = menu;
+  $('quit').onclick = () => (net ? rooms.leave() : menu());
+  $('back').onclick = () => (race.shared ? (menu(), rooms.back()) : menu());
   $('tPause').onclick = () => pause(true);
   $('tRescue').onclick = () => race.phase === 'race' && race.rescue();
 
@@ -316,6 +347,7 @@ async function boot() {
     if (e.ctrlKey || e.metaKey || e.altKey || e.target.matches?.('input, textarea')) return;
     if (e.code === 'KeyM' && !e.repeat) return void (hud.say(audio.toggle() ? 'Sonido apagado' : 'Sonido encendido'));
     if (screen === 'share') return void (e.code === 'Escape' && $('shareBack').click());
+    if (screen === 'room') return;
     if (screen === 'cup' || screen === 'duel') return void (e.code === 'Escape' && !switching && menu());
     if (mode === 'menu') {
       const d = { ArrowRight: 1, ArrowLeft: -1, KeyD: 1, KeyA: -1 }[e.code];
@@ -325,7 +357,7 @@ async function boot() {
       if (c && !e.repeat) e.preventDefault(), nextCourse(c);
       return;
     }
-    if ((e.code === 'Escape' || e.code === 'KeyP') && !e.repeat) return pause(!paused);
+    if ((e.code === 'Escape' || e.code === 'KeyP') && !e.repeat) return pause(screen !== 'pause');
     if (paused || !$('results').hidden) return;
     if (e.code === 'KeyR' && !e.repeat && race.phase === 'race') race.rescue();
     if (input.key(e.code, true)) {
@@ -340,8 +372,8 @@ async function boot() {
   addEventListener('keyup', (e) => input.key(e.code, false));
   // El móvil para el sonido tras una llamada o al cambiar de aplicación: cualquier toque lo recupera
   for (const e of ['touchend', 'click', 'keydown']) addEventListener(e, () => audio.wake(), { capture: true, passive: true });
-  addEventListener('blur', () => (releaseAll(), pause(true)));
-  document.addEventListener('visibilitychange', () => document.hidden && pause(true));
+  addEventListener('blur', () => (releaseAll(), net || pause(true)));
+  document.addEventListener('visibilitychange', () => document.hidden && !net && pause(true));
 
   if (matchMedia('(pointer: coarse)').matches) useTouch();
 
@@ -362,6 +394,7 @@ async function boot() {
   }
 
   function frame(dt) {
+    rooms.tick();
     if (switching) return;
     const pad = Input.pad(), hit = input.pressed(pad);
     if (screen === 'cup' || screen === 'duel') {
@@ -369,19 +402,23 @@ async function boot() {
       if (hit[1]) return menu();
     } else if (screen === 'share') {
       if (hit[1]) return $('shareBack').click();
+    } else if (screen === 'room') {
+      if (hit[0] && !$('roomGo').hidden) $('roomGo').click();
+      if (hit[1]) return rooms.leave();
     } else if (mode === 'menu') {
       if (hit[14] || hit[15]) pick(ids[(ids.indexOf(model) + (hit[15] ? 1 : -1) + ids.length) % ids.length]);
       if (hit[12] || hit[13]) return void nextCourse(hit[13] ? 1 : -1);
       if (hit[2]) return $('cupOpen').click();
       if (hit[0]) start();
     } else {
-      if (hit[9]) pause(!paused);
+      if (hit[9]) pause(screen !== 'pause');
       if (hit[3] && race.phase === 'race' && !paused) race.rescue();
       if (hit[0] && screen === 'results') $('again').click();
     }
     const cmd = mode === 'race' ? input.read(pad) : IDLE;
     let alpha = 1;
-    if (!paused) {
+    if (net) alpha = follow(Math.min(dt, 1), cmd);
+    else if (!paused) {
       alpha = loop.advance(dt, () => {
         if (mode !== 'race') race.clock = -9; // el menú es una parrilla que nunca arranca
         race.step(cmd);
@@ -403,32 +440,40 @@ async function boot() {
       resultsAt = 0;
       const p = race.player;
       let record = false;
-      if (!race.autopilot) record = records.submit(kind('race'), p.finish);
+      if (!race.autopilot && !net) record = records.submit(kind('race'), p.finish);
       if (cup) {
         cup.add(race.results().map((r) => r.name));
         records.cup = cup.save();
       }
-      hud.results(race, record, records.best(kind('race')), cup && POINTS, duel);
+      hud.results(race, record, net ? 0 : records.best(kind('race')), cup && POINTS, duel);
       if (ghosts.whole) {
         const { store } = ghosts, { id } = track.course, old = peek(store.loadDuel(id));
         lastRun = encode(ghosts.whole, track);
         if (!old || p.finish < old.time) store.saveDuel(id, lastRun);
       }
-      $('dare').hidden = !lastRun || !!cup;
+      $('dare').hidden = !lastRun || !!cup || !!net;
       $('dare').textContent = duel ? 'Devolver el reto' : 'Retar a un amigo';
       $('again').textContent = cup ? 'Clasificación' : duel ? 'Revancha' : 'Otra carrera';
       $('back').hidden = !!cup;
+      $('back').textContent = net ? 'Volver a la sala' : 'Cambiar de moto o circuito';
       show('results');
+      if (net) redrawAt = race.time + 0.5;
       $('again').focus();
+    }
+    if (net && screen === 'results' && race.time > redrawAt) {
+      redrawAt = race.time + 0.5; // van llegando los demás
+      hud.table(race);
     }
     const ghost = mode === 'race' && (records.ghost || duel) ? ghosts.now(race, paused ? 1 : alpha) : null;
     gfx.frame(alpha, paused ? 0 : Math.min(dt, 0.1), ghost);
     if (mode === 'race') hud.update(race, ghost, ghosts.delta);
+    hud.tags(race, gfx.screen);
     audio.update(race, paused || mode !== 'race');
   }
 
   pick(model);
   if (params.has('auto')) start(true);
+  else if (isCode(hash.get('sala'))) rooms.invite(hash.get('sala'));
   else if (hash.has('reto')) {
     if (dare) {
       pick(dare.model);
@@ -447,6 +492,6 @@ async function boot() {
       $('loading').classList.add('done');
     }
   });
-  globalThis.__game = { frame, get duel() { return duel; }, get cup() { return cup; }, ghosts, start, pickCourse, get track() { return track; }, get race() { return race; }, gfx, input, get mode() { return mode; }, get paused() { return paused; } };
+  globalThis.__game = { frame, rooms, get duel() { return duel; }, get cup() { return cup; }, ghosts, start, pickCourse, get track() { return track; }, get race() { return race; }, gfx, input, get mode() { return mode; }, get paused() { return paused; } };
 }
 boot();
