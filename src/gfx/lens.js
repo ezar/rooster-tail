@@ -1,5 +1,6 @@
 import * as THREE from 'three/webgpu';
 import { Fn, float, floor, fract, hash, luminance, mix, screenUV, uniform, vec2, vec3 } from 'three/tsl';
+import { clean } from './clean.js';
 import { clamp } from '../sim/util.js';
 
 /** Acabado de cámara: rayos de sol, gotas en el objetivo, viñeta y color. `light` prescinde de lo caro. */
@@ -30,7 +31,7 @@ export function createLens(color, glow) {
     const p = vec2(screenUV.x.mul(aspect), screenUV.y);
     const off = drops(p.add(vec2(0, slide.mul(-0.12))), 7, 3).add(drops(p.add(vec2(0, slide.mul(-0.05))), 15, 41).mul(0.6)).toVar();
     const uv = screenUV.sub(off.mul(0.55)).clamp(0.001, 0.999).toVar();
-    const base = color.sample(uv).rgb.add(glow.rgb).toVar();
+    const base = clean(color.sample(uv).rgb).add(glow.rgb).toVar();
     // Rayos: se acumula el resplandor ya difuminado en dirección al sol, así que casas y pinos los recortan
     const step = sun.sub(uv).div(14), acc = vec3(0).toVar();
     for (let i = 0; i < 12; i++) {
@@ -39,7 +40,7 @@ export function createLens(color, glow) {
     }
     return grade(base.add(acc.mul(rays).mul(tone)), screenUV);
   })();
-  const light = grade(color.rgb.add(glow.rgb), screenUV);
+  const light = grade(clean(color.rgb).add(glow.rgb), screenUV);
 
   const v = new THREE.Vector3(), f = new THREE.Vector3();
   let amount = 0;

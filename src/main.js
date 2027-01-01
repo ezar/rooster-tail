@@ -65,6 +65,7 @@ async function boot() {
     return;
   }
 
+  $('version').textContent += ` (${gfx.backend})`; // ayuda a situar un fallo gráfico en una captura
   const pad = bindTouch($('pad'), input.touch);
   const releaseAll = () => (pad.release(), input.clear());
   // Los mandos en pantalla salen en móviles y tabletas, o al primer toque en un equipo híbrido.

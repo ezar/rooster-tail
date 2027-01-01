@@ -12,7 +12,7 @@ const list = (a) => (a.length < 2 ? a.join('') : `${a.slice(0, -1).join(', ')} y
  * Pantalla de la sala. `app` es el juego: { show, menu, screen(), course(), model(), racing(), busy(), setModel, setCourse, startRace, endRace, unlockAudio, share, records, say }.
  */
 export function createRooms(app) {
-  let room = null, link = null, code = '', state = '', invited = '', loading = false, lost = '';
+  let room = null, link = null, code = '', state = '', invited = '', loading = false, lost = '', cuts = [];
   const now = () => performance.now() / 1000, pid = newCode(16);
 
   function chips(box, items, choose) {
@@ -95,7 +95,15 @@ export function createRooms(app) {
     app.records.name = cleanName($('nick').value);
     lost = '';
     room = fresh(false);
-    link = joinLink(code, { conn: (c) => room?.attach(c), status: (s) => ((state = s), draw()) });
+    link = joinLink(code, { conn: (c) => room?.attach(c), status: (s, why) => {
+      if (why) cuts.push({ red: 'la red', silencio: 'silencio' }[why] || why);
+      if (app.racing() && room?.joined) {
+        if (why) app.say('Conexión cortada: reconectando');
+        else if (s === 'dentro') app.say('Conexión recuperada');
+      }
+      state = s;
+      draw();
+    } });
     draw();
     awake();
   }
@@ -109,6 +117,8 @@ export function createRooms(app) {
     close();
     code = '';
     lost = '';
+    invited = '';
+    cuts = [];
     if (location.hash.includes('sala=')) history.replaceState(null, '', location.pathname + location.search);
     app.menu();
   }
@@ -145,7 +155,7 @@ export function createRooms(app) {
     $('invite').hidden = !room?.host;
     $('invite').disabled = state === 'abriendo';
     $('roomBack').textContent = lost || !room ? 'Ir al menú' : 'Salir de la sala';
-    $('roomNote').textContent = invited;
+    $('roomNote').textContent = invited || (cuts.length ? `Cortes de conexión: ${cuts.length} (${[...new Set(cuts)].join(', ')}).` : '');
     drawResults();
   }
   const name = (p) => p.name || `Jugador ${room.players.indexOf(p) + 1}`;
@@ -205,7 +215,7 @@ export function createRooms(app) {
       room.ready(!app.racing() && !app.busy(), app.course());
       room.tick();
       const t = now();
-      if (!room.host && state === 'dentro' && room.silence > 9) link.retry();
+      if (!room.host && state === 'dentro' && room.silence > 25) link.retry(); // una red caída se nota antes: esto es solo por si nadie avisa
       if (t - drawnAt > 0.5) (drawnAt = t), drawResults();
     },
   };

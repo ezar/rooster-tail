@@ -1,6 +1,7 @@
 import * as THREE from 'three/webgpu';
 import { clamp } from '../sim/util.js';
 import { Fn, attribute, float, mix, mx_noise_float, normalMap, normalView, output, positionGeometry, positionView, positionWorld, select, texture, uniform, uv, vec2, vec3, vec4 } from 'three/tsl';
+import { clean } from './clean.js';
 
 const v3 = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
 const A = v3(), B = v3(), X = v3(), Y = v3(), Z = v3();
@@ -48,7 +49,7 @@ function finish(model, main, accent, suit, { sunAt, lampAt, beads }, soaked, spa
   if (lampAt) m.emissiveNode = painted.mul(lampAt(positionWorld.xz)).mul(occ).mul(0.7);
   m.envMapIntensity = 1;
   // Un reflejo del sol en una gota puede dar un píxel cientos de veces más brillante que el propio sol: el resplandor lo volvería una mancha
-  m.outputNode = vec4(output.rgb.min(9), output.a);
+  m.outputNode = vec4(clean(output.rgb, 9), output.a);
   return m;
 }
 
