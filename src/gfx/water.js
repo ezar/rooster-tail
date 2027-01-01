@@ -3,6 +3,7 @@ import {
   Fn, Loop, cameraPosition, cameraProjectionMatrix, cameraViewMatrix, equirectUV, float, mix, normalize, positionGeometry, positionWorld, reflect,
   smoothstep, texture, uniform, uniformArray, vec2, vec3, vec4,
 } from 'three/tsl';
+import { clean } from './clean.js';
 import { SHARP } from '../sim/waves.js';
 import { WAKE_CELL, WAKE_N } from '../sim/wake.js';
 import { rng } from '../sim/util.js';
@@ -234,7 +235,7 @@ export function createWater(track, skyTex, reflTex, land, flash) {
     }
     const refl = mix(sky, pl.rgb.div(pl.a.max(0.001)), pl.a.clamp(0, 1).mul(useRefl));
     const nv = Ns.dot(V).max(0.0).toVar();
-    const fres = nv.oneMinus().pow(rough.mul(-2.69).exp().mul(5)).div(rough.pow(1.5).mul(11).add(1)).mul(0.98).add(0.02).mul(0.92);
+    const fres = nv.oneMinus().max(0).pow(rough.mul(-2.69).exp().mul(5)).div(rough.pow(1.5).mul(11).add(1)).mul(0.98).add(0.02).mul(0.92);
 
     // Color del agua
     const { x0, z0, c, nx, nz } = track.field;
@@ -308,8 +309,8 @@ export function createWater(track, skyTex, reflTex, land, flash) {
 
     // Bruma hacia el horizonte
     const hz = texture(skyTex, equirectUV(normalize(vec3(V.x.negate(), 0.03, V.z.negate())))).level(3).rgb.mul(flash.mul(1.4).add(1));
-    const fog = float(1).sub(dist.mul(-land.mood.fog).exp()).pow(1.6);
-    return vec4(mix(col, hz, fog), 1);
+    const fog = float(1).sub(dist.mul(-land.mood.fog).exp()).max(0).pow(1.6);
+    return vec4(clean(mix(col, hz, fog)), 1);
   })();
 
   const mesh = new THREE.Mesh(warpedGrid(), mat);
