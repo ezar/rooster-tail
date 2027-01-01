@@ -18,7 +18,7 @@ export class Lap {
       const a = D[i * K + k] / SCALE[k], b = D[Math.min(i + 1, this.n - 1) * K + k] / SCALE[k];
       return turn ? a + wrapAngle(b - a) * f : lerp(a, b, f);
     };
-    return Object.assign(out, { x: get(0), z: get(1), up: get(2), yaw: get(3, true), pitch: get(4, true), roll: get(5, true) });
+    return Object.assign(out, { x: get(0), z: get(1), up: get(2), yaw: get(3, true), pitch: get(4, true), roll: get(5, true), p: get(6) });
   }
 
   /** Segundo en el que pasó por primera vez por el metro `p` de la vuelta. */
@@ -60,15 +60,20 @@ export class Ghosts {
     this.out = {};
   }
 
-  start(race, course, model) {
-    Object.assign(this, { course, model, on: !race.autopilot, laps: 0, gate: 0 });
+  /** `duel`: la carrera de otra persona; si la hay, se corre contra ella y no contra tus vueltas. */
+  start(race, course, model, duel = null) {
+    Object.assign(this, { course, model, duel, on: !race.autopilot, laps: 0, gate: 0, run: [] });
     this.#lap(0);
   }
   #lap(n) {
     this.rival = this.store.load(`${this.course}.${n + 1}`);
     this.rec = [];
     this.tick = 0;
-    this.delta = null;
+    if (!this.duel || !n) this.delta = null;
+  }
+  /** Las dos vueltas de la carrera recién terminada, o null si no quedó entera. */
+  get whole() {
+    return this.on && this.run.length === 2 && this.run.every(Boolean) ? this.run : null;
   }
 
   /** Después de cada paso de la carrera. Devuelve { lap, delta, saved } al completar una vuelta. */
@@ -79,14 +84,17 @@ export class Ghosts {
       const time = r.laps[this.laps++], old = this.rival, lap = new Lap(this.model, time, Int16Array.from(this.rec));
       const whole = Math.abs(lap.n - time * HZ) <= 3, saved = whole && (!old || time < old.time);
       if (saved) this.store.save(`${this.course}.${this.laps}`, lap);
+      this.run.push(whole ? lap : null);
       if (this.laps < 2) this.#lap(this.laps);
       else this.rival = null;
+      if (this.duel) return { lap: this.laps, time, delta: race.clock - (this.laps < 2 ? this.duel.lap : this.duel.time), saved };
       return { lap: this.laps, time, delta: old ? time - old.time : null, saved };
     }
     const p = r.p - this.laps * race.track.length;
     if (r.gate !== this.gate) {
       this.gate = r.gate;
-      if (this.rival) this.delta = race.clock - r.lapStart - this.rival.timeAt(p);
+      if (this.duel) this.delta = race.clock - this.duel.timeAt(r.p);
+      else if (this.rival) this.delta = race.clock - r.lapStart - this.rival.timeAt(p);
     }
     if (this.tick++ % EVERY === 0 && this.rec.length < LONGEST * HZ * K) {
       const v = [s.x, s.z, s.y - race.world.height(s.x, s.z), wrapAngle(s.yaw), wrapAngle(s.pitch), wrapAngle(s.roll), p];
@@ -97,9 +105,9 @@ export class Ghosts {
 
   /** Dónde está el fantasma ahora, sobre el agua de ahora; null si no hay o ya ha llegado. */
   now(race, alpha = 1) {
-    const g = this.rival, r = race.player;
+    const g = this.duel || this.rival, r = race.player;
     if (!g || !this.on || race.phase === 'finished') return null;
-    const t = race.phase === 'countdown' ? 0 : Math.max(0, race.clock - r.lapStart - (1 - alpha) * DT);
+    const t = race.phase === 'countdown' ? 0 : Math.max(0, race.clock - (this.duel ? 0 : r.lapStart) - (1 - alpha) * DT);
     if (t > g.time) return null;
     const o = g.at(t, this.out);
     o.y = race.world.height(o.x, o.z) + o.up;

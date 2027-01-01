@@ -30,7 +30,7 @@
   <div id="skis" role="radiogroup" aria-label="Elige moto"></div>
   <dl id="stats"></dl>
   <div class="row"><button id="start" class="go">Correr</button><button id="cupOpen" class="go alt">Campeonato</button></div>
-  <p id="best"></p>
+  <div class="mine"><p id="best"></p><button id="dareBest" class="link" hidden>Retar a un amigo</button></div>
   <p id="touchHelp">La moto acelera sola. Desliza el pulgar izquierdo para girar. Mantén Salto y suéltalo en la cresta; en el aire, mantenlo y desliza para una acrobacia. <span id="rotate">Mejor con el móvil en horizontal.</span></p>
   <ul class="keys">
     <li><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> o flechas: gas, giro y freno</li>
@@ -75,8 +75,24 @@
   <h2 id="resTitle"></h2>
   <ol id="table" class="table"></ol>
   <p id="record"></p>
-  <button id="again" class="go">Otra carrera</button>
+  <div class="row"><button id="again" class="go">Otra carrera</button><button id="dare" class="go alt">Retar a un amigo</button></div>
   <button id="back">Cambiar de moto o circuito</button>
+</section>
+
+<section id="share" class="sheet" hidden>
+  <h2>Retar a un amigo</h2>
+  <p id="shareText"></p>
+  <label for="who">Tu nombre, para que sepa a quién se enfrenta</label>
+  <input id="who" maxlength="14" autocomplete="nickname" enterkeyhint="done" placeholder="Opcional">
+  <div class="row"><button id="send" class="go">Enviar el reto</button><button id="shareBack">Volver</button></div>
+  <p id="sent" role="status"></p>
+  <textarea id="link" readonly rows="3" aria-label="Enlace del reto" hidden></textarea>
+</section>
+
+<section id="duel" class="sheet" hidden>
+  <h2 id="duelTitle"></h2>
+  <p id="duelText"></p>
+  <div class="row"><button id="duelGo" class="go">Aceptar el reto</button><button id="duelNo">Ir al menú</button></div>
 </section>
 
 <section id="cup" class="sheet" hidden>

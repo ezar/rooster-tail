@@ -61,6 +61,7 @@ Las imágenes del menú y la portada son renders de Cycles:
 - `src/sim/wake.js`: estelas; rebotan en la orilla y mueven motos y boyas.
 - `src/sim/courses.js`: circuitos: trazado, boyas, relieve y olas de cada uno.
 - `src/gfx/moods.js`: sol, cielo y colores de cada circuito; `src/gfx/storm.js`: lluvia, rayos y faro; `src/gfx/night.js`: farolas, balizas encendidas y luces de las motos.
+- `src/sim/duel.js`: los retos: comprime una carrera entera en unos 1.500 caracteres de enlace (`#reto=…`), sin servidor, y la reconstruye para correr contra ella. Si cambia el trazado de un circuito o el formato, sube `VERSION`.
 - `src/sim/ghost.js`: el fantasma: graba cada vuelta y repite la mejor (una para la salida, otra lanzada), guardada en el navegador.
 - `src/sim/cup.js`: el campeonato: orden de llegada de cada carrera, puntos y clasificación. El podio y los fuegos están en `src/gfx/podium.js`.
 - `src/sim/race.js`: vueltas, rivales (`RIVALS`), premios y penalizaciones.

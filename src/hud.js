@@ -127,7 +127,7 @@ export class Hud {
   }
 
   /** `points`: los que da cada puesto, si la carrera es de campeonato. */
-  results(race, record, best, points = null) {
+  results(race, record, best, points = null, duel = null) {
     const rows = race.results(), me = race.player.place;
     $('resTitle').textContent = me === 1 ? 'Has ganado' : `Has quedado ${me}.º`;
     $('table').replaceChildren(...rows.map((r, i) => {
@@ -141,7 +141,9 @@ export class Hud {
       return li;
     }));
     $('table').classList.toggle('scored', !!points);
-    $('record').textContent = record ? 'Nuevo récord personal' : best ? `Tu récord: ${fmt(best)}` : '';
+    const d = duel ? race.player.finish - duel.time : 0, own = record ? 'Nuevo récord personal' : best ? `Tu récord: ${fmt(best)}` : '';
+    if (duel) $('resTitle').textContent = d < 0 ? '¡Reto superado!' : 'Reto perdido';
+    $('record').textContent = duel ? `${d < 0 ? 'Ganas a' : 'Te gana'} ${duel.name || 'tu rival'} por ${Math.abs(d).toFixed(2)} s.${record ? ' Nuevo récord personal.' : ''}` : own;
   }
 
   /** Hoja del campeonato: circuitos con el puesto logrado en cada uno y clasificación. */

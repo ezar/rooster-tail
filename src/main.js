@@ -12,6 +12,7 @@ import { createScene } from './gfx/scene.js';
 import { Hud } from './hud.js';
 import { Input } from './input.js';
 import { FixedLoop } from './loop.js';
+import { cleanName, Duel, encode, peek } from './sim/duel.js';
 import { Cup, POINTS } from './sim/cup.js';
 import { Race } from './sim/race.js';
 import { COURSES } from './sim/courses.js';
@@ -40,7 +41,8 @@ async function boot() {
   await Promise.all(['italic 700', '600', '500'].map((w) => document.fonts.load(`${w} 40px "Barlow Condensed"`))).catch(() => {});
   await new Promise((r) => setTimeout(r, 30)); // deja pintar la pantalla de carga
   await new Promise((r) => setTimeout(r));
-  let track = new Track(COURSES[params.get('circuito')] || COURSES.cala);
+  const hash = new URLSearchParams(location.hash.slice(1)), dare = hash.has('reto') ? peek(hash.get('reto')) : null;
+  let track = new Track(COURSES[dare?.course || params.get('circuito')] || COURSES.cala);
   const tracks = { [track.course.id]: track }, records = new Records(), input = new Input(), audio = new Audio(), hud = new Hud(track), loop = new FixedLoop();
   const ghosts = new Ghosts(new GhostStore((text) => Lap.unpack(text, MODELS)));
   $('version').textContent = `Versión ${__VERSION__}`;
@@ -73,8 +75,8 @@ async function boot() {
   gfx.onBoom = (k) => audio.rocket(k);
   gfx.onThunder = (k) => mode === 'race' && !paused && audio.thunder(k);
 
-  let first = true, switching = false, race, mode = 'menu', model = 'equilibrada', paused = false, resultsAt = 0, screen = 'menu', cup = null;
-  const show = (id) => (screen = id, ['menu', 'hud', 'pause', 'results', 'cup']).forEach((s) => ($(s).hidden = s !== id && !(s === 'hud' && id === 'pause')), ($('pad').hidden = id !== 'hud' || !input.touch.active));
+  let first = true, switching = false, race, mode = 'menu', model = 'equilibrada', paused = false, resultsAt = 0, screen = 'menu', cup = null, duel = null, lastRun = null;
+  const show = (id) => (screen = id, ['menu', 'hud', 'pause', 'results', 'cup', 'share', 'duel']).forEach((s) => ($(s).hidden = s !== id && !(s === 'hud' && id === 'pause')), ($('pad').hidden = id !== 'hud' || !input.touch.active));
 
   // Cala Brava conserva las claves de siempre para no perder récords guardados
   const kind = (k) => (track.course.id === 'cala' ? k : `${track.course.id}.${k}`);
@@ -83,12 +85,13 @@ async function boot() {
   function menu() {
     mode = 'menu';
     paused = false;
-    cup = null;
+    cup = duel = null;
     race = new Race({ model, track });
     gfx.setRace(race);
     gfx.setMode('menu');
     const t = records.best(kind('race')), l = records.best(kind('lap'));
     $('best').textContent = t ? `Tu mejor carrera: ${fmt(t)}. Mejor vuelta: ${fmt(l)}` : '';
+    $('dareBest').hidden = !peek(ghosts.store.loadDuel(track.course.id));
     $('cupOpen').textContent = savedCup() ? 'Seguir campeonato' : 'Campeonato';
     show('menu');
     $('start').focus({ preventScroll: true });
@@ -102,10 +105,13 @@ async function boot() {
     gfx.setRace(race);
     gfx.setMode('race');
     hud.reset();
-    ghosts.start(race, track.course.id, model);
+    ghosts.start(race, track.course.id, model, duel);
+    lastRun = null;
     releaseAll();
     $('quit').textContent = cup ? (cup.races.length ? 'Dejar el campeonato para luego' : 'Salir del campeonato') : 'Cambiar de moto o circuito';
     show('hud');
+    $('ghostToggle').hidden = !!duel;
+    if (duel) hud.say(`${duel.name || 'Tu rival'}: ${fmt(duel.time)}`);
     if (cup) hud.say(`${track.course.name}: carrera ${cup.races.length + 1} de ${cup.courses.length}`);
     audio.start(); // al final: si el sonido falla, la carrera empieza igual
     document.activeElement?.blur();
@@ -117,6 +123,50 @@ async function boot() {
     show(on ? 'pause' : 'hud');
     if (on) $('resume').focus();
     else document.activeElement?.blur();
+  }
+
+  // --- retos: el enlace lleva dentro la carrera entera
+  let sharing = null;
+  function openShare(code, back) {
+    const d = peek(code);
+    if (!d) return;
+    sharing = { code, back, time: d.time, course: COURSES[d.course].name };
+    $('shareText').textContent = `${fmt(d.time)} en ${sharing.course}. Quien abra el enlace correrá contra tu moto, sin instalar nada.`;
+    $('who').value = records.name;
+    $('sent').textContent = '';
+    $('link').hidden = true;
+    show('share');
+    $('send').focus();
+  }
+  async function send() {
+    const name = (records.name = cleanName($('who').value)), { code, time, course } = sharing;
+    const url = `${document.querySelector('link[rel=canonical]').href}#reto=${code}${name ? `&de=${encodeURIComponent(name)}` : ''}`;
+    const text = `¿Bajas de ${fmt(time)} en ${course}? Corre contra mi moto en Rooster Tail:`;
+    if (input.touch.active && navigator.share) {
+      try {
+        await navigator.share({ text, url });
+        $('sent').textContent = 'Reto enviado.';
+        return;
+      } catch (e) {
+        if (e?.name === 'AbortError') return; // se ha cerrado el menú de compartir
+      }
+    }
+    try {
+      await navigator.clipboard.writeText(`${text} ${url}`);
+      $('sent').textContent = 'Enlace copiado: pégalo donde quieras.';
+    } catch {
+      $('sent').textContent = 'Copia este enlace y envíaselo:';
+      $('link').value = url;
+      $('link').hidden = false;
+      $('link').select();
+    }
+  }
+  function openDuel() {
+    $('duelTitle').textContent = dare ? `${duel.name || 'Alguien'} te reta` : 'Este reto no se puede abrir';
+    $('duelText').textContent = dare ? `Dos vueltas en ${COURSES[dare.course].name} en ${fmt(dare.time)} con la ${MODELS[dare.model].name}. Correrás con la misma moto, contra la suya, que verás en azul.` : 'El enlace ha llegado cortado o es de otra versión del juego. Pide que te lo envíen otra vez.';
+    $('duelGo').hidden = !dare;
+    show('duel');
+    $(dare ? 'duelGo' : 'duelNo').focus();
   }
 
   // --- campeonato
@@ -243,6 +293,14 @@ async function boot() {
     newCup();
   };
   $('cupBack').onclick = menu;
+  $('dare').onclick = () => openShare(lastRun, 'results');
+  $('dareBest').onclick = () => openShare(ghosts.store.loadDuel(track.course.id), 'menu');
+  $('send').onclick = send;
+  $('shareBack').onclick = () => (show(sharing.back), $(sharing.back === 'menu' ? 'start' : 'again').focus());
+  $('who').onkeydown = (e) => e.key === 'Enter' && $('who').blur();
+  $('duelGo').onclick = () => start();
+  $('duelNo').onclick = menu;
+  addEventListener('hashchange', () => location.hash.includes('reto=') && location.reload());
   const drawGhost = () => ($('ghostToggle').textContent = records.ghost ? 'Quitar fantasma' : 'Mostrar fantasma');
   $('ghostToggle').onclick = () => {
     records.ghost = !records.ghost;
@@ -255,9 +313,10 @@ async function boot() {
   $('tRescue').onclick = () => race.phase === 'race' && race.rescue();
 
   addEventListener('keydown', (e) => {
-    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.ctrlKey || e.metaKey || e.altKey || e.target.matches?.('input, textarea')) return;
     if (e.code === 'KeyM' && !e.repeat) return void (hud.say(audio.toggle() ? 'Sonido apagado' : 'Sonido encendido'));
-    if (screen === 'cup') return void (e.code === 'Escape' && !switching && menu());
+    if (screen === 'share') return void (e.code === 'Escape' && $('shareBack').click());
+    if (screen === 'cup' || screen === 'duel') return void (e.code === 'Escape' && !switching && menu());
     if (mode === 'menu') {
       const d = { ArrowRight: 1, ArrowLeft: -1, KeyD: 1, KeyA: -1 }[e.code];
       if (switching) return;
@@ -305,9 +364,11 @@ async function boot() {
   function frame(dt) {
     if (switching) return;
     const pad = Input.pad(), hit = input.pressed(pad);
-    if (screen === 'cup') {
-      if (hit[0]) return $('cupGo').click();
+    if (screen === 'cup' || screen === 'duel') {
+      if (hit[0]) return $(screen === 'cup' ? 'cupGo' : dare ? 'duelGo' : 'duelNo').click();
       if (hit[1]) return menu();
+    } else if (screen === 'share') {
+      if (hit[1]) return $('shareBack').click();
     } else if (mode === 'menu') {
       if (hit[14] || hit[15]) pick(ids[(ids.indexOf(model) + (hit[15] ? 1 : -1) + ids.length) % ids.length]);
       if (hit[12] || hit[13]) return void nextCourse(hit[13] ? 1 : -1);
@@ -327,7 +388,7 @@ async function boot() {
         const done = mode === 'race' && ghosts.step(race);
         if (done) {
           records.submit(kind('lap'), done.time); // la vuelta cuenta aunque luego se abandone la carrera
-          hud.lap(records.ghost ? done : { ...done, delta: null, saved: false });
+          hud.lap(duel ? { ...done, saved: false } : records.ghost ? done : { ...done, delta: null, saved: false });
         }
       });
     }
@@ -347,13 +408,20 @@ async function boot() {
         cup.add(race.results().map((r) => r.name));
         records.cup = cup.save();
       }
-      hud.results(race, record, records.best(kind('race')), cup && POINTS);
-      $('again').textContent = cup ? 'Clasificación' : 'Otra carrera';
+      hud.results(race, record, records.best(kind('race')), cup && POINTS, duel);
+      if (ghosts.whole) {
+        const { store } = ghosts, { id } = track.course, old = peek(store.loadDuel(id));
+        lastRun = encode(ghosts.whole, track);
+        if (!old || p.finish < old.time) store.saveDuel(id, lastRun);
+      }
+      $('dare').hidden = !lastRun || !!cup;
+      $('dare').textContent = duel ? 'Devolver el reto' : 'Retar a un amigo';
+      $('again').textContent = cup ? 'Clasificación' : duel ? 'Revancha' : 'Otra carrera';
       $('back').hidden = !!cup;
       show('results');
       $('again').focus();
     }
-    const ghost = mode === 'race' && records.ghost ? ghosts.now(race, paused ? 1 : alpha) : null;
+    const ghost = mode === 'race' && (records.ghost || duel) ? ghosts.now(race, paused ? 1 : alpha) : null;
     gfx.frame(alpha, paused ? 0 : Math.min(dt, 0.1), ghost);
     if (mode === 'race') hud.update(race, ghost, ghosts.delta);
     audio.update(race, paused || mode !== 'race');
@@ -361,6 +429,13 @@ async function boot() {
 
   pick(model);
   if (params.has('auto')) start(true);
+  else if (hash.has('reto')) {
+    if (dare) {
+      pick(dare.model);
+      duel = new Duel(dare, track, cleanName(hash.get('de')));
+    }
+    openDuel();
+  }
   let last = performance.now();
   gfx.renderer.setAnimationLoop((now) => {
     const dt = Math.max(0, (now - last) / 1000);
@@ -372,6 +447,6 @@ async function boot() {
       $('loading').classList.add('done');
     }
   });
-  globalThis.__game = { frame, get cup() { return cup; }, ghosts, start, pickCourse, get track() { return track; }, get race() { return race; }, gfx, input, get mode() { return mode; }, get paused() { return paused; } };
+  globalThis.__game = { frame, get duel() { return duel; }, get cup() { return cup; }, ghosts, start, pickCourse, get track() { return track; }, get race() { return race; }, gfx, input, get mode() { return mode; }, get paused() { return paused; } };
 }
 boot();
