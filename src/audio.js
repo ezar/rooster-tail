@@ -1,5 +1,5 @@
 import { clamp } from './sim/util.js';
-import { echo, engineLoop, LAYERS, mallet, rainLoop, RATE, resample, shoreLoop, slap, sprayLoop, thunder, waterLoop, windLoop } from './dsp.js';
+import { echo, engineLoop, LAYERS, mallet, rainLoop, RATE, rocket, resample, shoreLoop, slap, sprayLoop, thunder, waterLoop, windLoop } from './dsp.js';
 
 const NOTES = [196, 294, 392, 587, 740, 784, 880, 988, 1175];
 const VOLUME = 0.8;
@@ -30,6 +30,16 @@ export class Audio {
   }
   thunder(k) {
     if (this.ctx && this.stormy && this.buf.thunder) this.#play(this.buf.thunder, 0.3 + k * 0.6, 0.35, 0.8 + k * 0.25);
+  }
+
+  /** Cohete del podio: se oye un poco después de verse, como de lejos. */
+  rocket(k) {
+    if (!this.ctx) return;
+    this.buf.rocket ||= [5, 9].map((s) => this.load(rocket(s)));
+    this.#play(this.buf.rocket, 0.2 + k * 0.35, 0.4, 0.85 + k * 0.25, 0.3);
+  }
+  fanfare(won) {
+    if (this.ctx) this.#notes(0.34, 0.13, ...(won ? [392, 587, 784, 740, 784, 1175] : [392, 587, 784]));
   }
 
   start(ctx) {

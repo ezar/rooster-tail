@@ -12,6 +12,7 @@ import { createScene } from './gfx/scene.js';
 import { Hud } from './hud.js';
 import { Input } from './input.js';
 import { FixedLoop } from './loop.js';
+import { Cup, POINTS } from './sim/cup.js';
 import { Race } from './sim/race.js';
 import { COURSES } from './sim/courses.js';
 import { Ghosts, Lap } from './sim/ghost.js';
@@ -69,21 +70,26 @@ async function boot() {
   };
   addEventListener('touchstart', () => input.touch.active || useTouch(), { passive: true });
 
+  gfx.onBoom = (k) => audio.rocket(k);
   gfx.onThunder = (k) => mode === 'race' && !paused && audio.thunder(k);
 
-  let first = true, switching = false, race, mode = 'menu', model = 'equilibrada', paused = false, resultsAt = 0;
-  const show = (id) => ['menu', 'hud', 'pause', 'results'].forEach((s) => ($(s).hidden = s !== id && !(s === 'hud' && id === 'pause')), ($('pad').hidden = id !== 'hud' || !input.touch.active));
+  let first = true, switching = false, race, mode = 'menu', model = 'equilibrada', paused = false, resultsAt = 0, screen = 'menu', cup = null;
+  const show = (id) => (screen = id, ['menu', 'hud', 'pause', 'results', 'cup']).forEach((s) => ($(s).hidden = s !== id && !(s === 'hud' && id === 'pause')), ($('pad').hidden = id !== 'hud' || !input.touch.active));
 
   // Cala Brava conserva las claves de siempre para no perder récords guardados
   const kind = (k) => (track.course.id === 'cala' ? k : `${track.course.id}.${k}`);
+  const courseIds = Object.keys(COURSES), ME = 'Tú';
+  const savedCup = () => Cup.restore(records.cup, MODELS, courseIds, race.racers.map((r) => r.name));
   function menu() {
     mode = 'menu';
     paused = false;
+    cup = null;
     race = new Race({ model, track });
     gfx.setRace(race);
     gfx.setMode('menu');
     const t = records.best(kind('race')), l = records.best(kind('lap'));
     $('best').textContent = t ? `Tu mejor carrera: ${fmt(t)}. Mejor vuelta: ${fmt(l)}` : '';
+    $('cupOpen').textContent = savedCup() ? 'Seguir campeonato' : 'Campeonato';
     show('menu');
     $('start').focus({ preventScroll: true });
   }
@@ -98,7 +104,9 @@ async function boot() {
     hud.reset();
     ghosts.start(race, track.course.id, model);
     releaseAll();
+    $('quit').textContent = cup ? 'Dejar el campeonato para luego' : 'Cambiar de moto o circuito';
     show('hud');
+    if (cup) hud.say(`${track.course.name}: carrera ${cup.races.length + 1} de ${cup.courses.length}`);
     audio.start(); // al final: si el sonido falla, la carrera empieza igual
     document.activeElement?.blur();
   }
@@ -109,6 +117,55 @@ async function boot() {
     show(on ? 'pause' : 'hud');
     if (on) $('resume').focus();
     else document.activeElement?.blur();
+  }
+
+  // --- campeonato
+  function showCup(c) {
+    cup = c;
+    const n = c.races.length;
+    $('cup').classList.remove('podium');
+    $('cupTitle').textContent = 'Campeonato';
+    hud.cup(c, COURSES, ME);
+    const best = records.cupBest;
+    $('cupText').textContent = n ? '' : `Las tres carreras seguidas con la ${MODELS[c.model].name}. Puntúan todos: ${POINTS.join(', ')}. Se guarda tras cada carrera.${best ? ` Tu mejor campeonato: ${best.place}.º con ${best.points} puntos.` : ''}`;
+    $('cupGo').textContent = c.done ? 'Ver el podio' : n ? `Siguiente: ${COURSES[c.course].name}` : 'Empezar';
+    $('cupNew').hidden = !n || c.done;
+    $('cupNew').textContent = 'Empezar de cero';
+    $('cupBack').hidden = false;
+    show('cup');
+    $('cupGo').focus();
+  }
+  const newCup = () => showCup(new Cup(model, courseIds));
+  async function playCup() {
+    if (switching || !cup) return;
+    if (screen === 'cup' && mode === 'podium') return menu();
+    const c = cup;
+    audio.start(); // dentro del toque: el iPhone no deja arrancar el sonido después de cargar el circuito
+    if (model !== c.model) pick(c.model);
+    if (!(await pickCourse(c.course))) return menu();
+    cup = c;
+    if (c.done) podium();
+    else start();
+  }
+  function podium() {
+    const table = cup.standings(), place = cup.placeOf(ME), { points } = table[place - 1];
+    const best = records.submitCup(place, points);
+    records.cup = null;
+    mode = 'podium';
+    race = new Race({ model, track });
+    gfx.setRace(race);
+    gfx.setPodium(table.map((r) => r.name), place <= 3);
+    audio.fanfare(place === 1);
+    hud.cup(cup, COURSES, ME);
+    $('cup').classList.add('podium');
+    $('cupTitle').textContent = place === 1 ? '¡Has ganado el campeonato!' : `${place}.º del campeonato`;
+    $('cupText').textContent = best ? 'Es tu mejor campeonato.' : '';
+    $('cupGo').textContent = 'Volver al menú';
+    $('cupNew').hidden = false;
+    $('cupNew').textContent = 'Otro campeonato';
+    $('cupBack').hidden = true;
+    show('cup');
+    $('cupGo').focus();
   }
 
   // --- selector de motos
@@ -137,7 +194,8 @@ async function boot() {
     for (const b of $('courses').children) b.setAttribute('aria-checked', b.dataset.id === track.course.id);
   };
   async function pickCourse(id) {
-    if (switching || id === track.course.id) return;
+    if (switching) return false;
+    if (id === track.course.id) return true;
     switching = true;
     $('loadText').textContent = `Preparando ${COURSES[id].name}…`;
     $('loading').classList.remove('done');
@@ -158,8 +216,8 @@ async function boot() {
     switching = false;
     first = true;
     menu();
+    return track.course.id === id;
   }
-  const courseIds = Object.keys(COURSES);
   const nextCourse = (d) => pickCourse(courseIds[(courseIds.indexOf(track.course.id) + d + courseIds.length) % courseIds.length]);
   for (const c of Object.values(COURSES)) {
     const b = document.createElement('button');
@@ -171,7 +229,20 @@ async function boot() {
   }
   drawCourse();
 
-  $('start').onclick = $('again').onclick = $('restart').onclick = () => start();
+  $('start').onclick = $('restart').onclick = () => start();
+  $('again').onclick = () => (cup ? showCup(cup) : start());
+  $('cupOpen').onclick = () => {
+    const c = !switching && savedCup();
+    if (c) showCup(c);
+    else if (!switching) newCup();
+  };
+  $('cupGo').onclick = playCup;
+  $('cupNew').onclick = () => {
+    records.cup = null;
+    menu();
+    newCup();
+  };
+  $('cupBack').onclick = menu;
   const drawGhost = () => ($('ghostToggle').textContent = records.ghost ? 'Quitar fantasma' : 'Mostrar fantasma');
   $('ghostToggle').onclick = () => {
     records.ghost = !records.ghost;
@@ -186,6 +257,7 @@ async function boot() {
   addEventListener('keydown', (e) => {
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     if (e.code === 'KeyM' && !e.repeat) return void (hud.say(audio.toggle() ? 'Sonido apagado' : 'Sonido encendido'));
+    if (screen === 'cup') return void (e.code === 'Escape' && !switching && menu());
     if (mode === 'menu') {
       const d = { ArrowRight: 1, ArrowLeft: -1, KeyD: 1, KeyA: -1 }[e.code];
       if (switching) return;
@@ -233,20 +305,24 @@ async function boot() {
   function frame(dt) {
     if (switching) return;
     const pad = Input.pad(), hit = input.pressed(pad);
-    if (mode === 'menu') {
+    if (screen === 'cup') {
+      if (hit[0]) return $('cupGo').click();
+      if (hit[1]) return menu();
+    } else if (mode === 'menu') {
       if (hit[14] || hit[15]) pick(ids[(ids.indexOf(model) + (hit[15] ? 1 : -1) + ids.length) % ids.length]);
       if (hit[12] || hit[13]) return void nextCourse(hit[13] ? 1 : -1);
+      if (hit[2]) return $('cupOpen').click();
       if (hit[0]) start();
     } else {
       if (hit[9]) pause(!paused);
       if (hit[3] && race.phase === 'race' && !paused) race.rescue();
-      if (hit[0] && !$('results').hidden) start();
+      if (hit[0] && screen === 'results') $('again').click();
     }
     const cmd = mode === 'race' ? input.read(pad) : IDLE;
     let alpha = 1;
     if (!paused) {
       alpha = loop.advance(dt, () => {
-        if (mode === 'menu') race.clock = -9; // el menú es una parrilla que nunca arranca
+        if (mode !== 'race') race.clock = -9; // el menú es una parrilla que nunca arranca
         race.step(cmd);
         const done = mode === 'race' && ghosts.step(race);
         if (done) {
@@ -256,7 +332,7 @@ async function boot() {
       });
     }
     for (const e of race.events.splice(0)) {
-      if (mode === 'menu') continue;
+      if (mode !== 'race') continue;
       gfx.onEvent(e);
       hud.event(e);
       audio.event(e);
@@ -267,14 +343,20 @@ async function boot() {
       const p = race.player;
       let record = false;
       if (!race.autopilot) record = records.submit(kind('race'), p.finish);
-      hud.results(race, record, records.best(kind('race')));
+      if (cup) {
+        cup.add(race.results().map((r) => r.name));
+        records.cup = cup.save();
+      }
+      hud.results(race, record, records.best(kind('race')), cup && POINTS);
+      $('again').textContent = cup ? 'Clasificación' : 'Otra carrera';
+      $('back').hidden = !!cup;
       show('results');
       $('again').focus();
     }
     const ghost = mode === 'race' && records.ghost ? ghosts.now(race, paused ? 1 : alpha) : null;
     gfx.frame(alpha, paused ? 0 : Math.min(dt, 0.1), ghost);
     if (mode === 'race') hud.update(race, ghost, ghosts.delta);
-    audio.update(race, paused || mode === 'menu');
+    audio.update(race, paused || mode !== 'race');
   }
 
   pick(model);
@@ -290,6 +372,6 @@ async function boot() {
       $('loading').classList.add('done');
     }
   });
-  globalThis.__game = { frame, ghosts, start, pickCourse, get track() { return track; }, get race() { return race; }, gfx, input, get mode() { return mode; }, get paused() { return paused; } };
+  globalThis.__game = { frame, get cup() { return cup; }, ghosts, start, pickCourse, get track() { return track; }, get race() { return race; }, gfx, input, get mode() { return mode; }, get paused() { return paused; } };
 }
 boot();

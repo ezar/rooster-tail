@@ -13,6 +13,7 @@ import { loadModels } from './models.js';
 import { loadThings } from './scenery.js';
 import { CHURN, DROPS, MIST, SHEET, Spray } from './spray.js';
 import { createNight } from './night.js';
+import { createPodium, Fireworks } from './podium.js';
 import { createStorm } from './storm.js';
 
 export const LIVERY = {
@@ -40,7 +41,7 @@ export async function createScene(canvas, first, { forceWebGL = false, light = f
   camera.layers.enable(MIRROR_LAYER);
   const mirrorRT = new THREE.RenderTarget(16, 16, { type: THREE.HalfFloatType, samples: 4, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter });
   const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
-  let onThunder = null;
+  let onThunder = null, onBoom = null;
 
   /** Todo lo que cambia de un circuito a otro: cielo, luces, terreno, agua y tiempo. */
   async function build(track) {
@@ -102,6 +103,7 @@ export async function createScene(canvas, first, { forceWebGL = false, light = f
   pipeline.outputNode = lens.full;
 
   function enter(next) {
+    clearPodium();
     if (race) clearRace();
     stage = next;
     models.sunAt = stage.sunAt;
@@ -154,7 +156,45 @@ export async function createScene(canvas, first, { forceWebGL = false, light = f
     }
     visuals = [];
   }
+  let stand = null; // podio del campeonato
+  function clearPodium() {
+    if (!stand) return;
+    stand.podium.group.removeFromParent();
+    stand.podium.dispose();
+    stand.sky?.mesh.removeFromParent();
+    stand.sky?.dispose();
+    stand = null;
+  }
+  /** Sube a los tres primeros al podio y deja a los demás flotando al lado. Necesita una carrera recién creada. */
+  function setPodium(order, party) {
+    clearPodium();
+    const at = race.track.at(4, 0), yaw = Math.atan2(stage.dir.x, stage.dir.z) + 0.55, podium = createPodium(); // de cara a la luz
+    podium.group.position.set(at.x, 0, at.z);
+    podium.group.rotation.y = yaw;
+    stage.scene.add(podium.group);
+    stand = { podium, order, yaw, x: at.x, z: at.z, y: race.world.height(at.x, at.z), t: 0, sky: null };
+    if (party) {
+      stand.sky = new Fireworks({ light, calm, onBoom: (k) => onBoom?.(k) });
+      stand.sky.center.set(at.x - Math.sin(yaw) * 120, 0, at.z - Math.cos(yaw) * 120);
+      stand.sky.across.set(Math.cos(yaw), 0, -Math.sin(yaw));
+      stage.scene.add(stand.sky.mesh);
+    }
+    S.mode = 'podium';
+  }
+  function poseOnStand(r, v, dt) {
+    const i = stand.order.indexOf(r.name), q = stand.podium.spot(i), c = Math.cos(stand.yaw), s = Math.sin(stand.yaw);
+    st.x = stand.x + q.x * c + q.z * s;
+    st.z = stand.z - q.x * s + q.z * c;
+    st.y = q.y === null ? race.world.height(st.x, st.z) : stand.y + q.y;
+    st.yaw = stand.yaw + q.yaw;
+    st.pitch = st.roll = 0;
+    v.root.position.set(st.x, st.y, st.z);
+    v.root.rotation.set(0, st.yaw, 0);
+    v.setDetail(S.quality > 1 || i === 0 ? 0 : 1);
+    v.pose(dt, 0, 0, i < 3 ? 1 : 0, 0, i === 0 ? 2 : i < 3 ? 1 : 0);
+  }
   function setRace(next) {
+    clearPodium();
     clearRace();
     race = next;
     visuals = race.racers.map((r) => {
@@ -302,6 +342,17 @@ export async function createScene(canvas, first, { forceWebGL = false, light = f
       camera.updateProjectionMatrix();
       return;
     }
+    if (S.mode === 'podium') {
+      const a = stand.yaw + Math.sin(stand.t * 0.2) * 0.22, tall = camera.aspect < 1, d = (tall ? 15 : 10.5) - 2 * Math.exp(-stand.t * 0.5);
+      camera.fov = 46;
+      camera.up.set(0, 1, 0);
+      camera.position.set(stand.x + Math.sin(a) * d, 2.5, stand.z + Math.cos(a) * d);
+      // La tabla ocupa la izquierda (o la mitad de abajo, en vertical): el podio va al hueco libre
+      const o = tall ? 0 : -2.3;
+      camera.lookAt(stand.x + Math.cos(a) * o, tall ? -0.6 : 2.9, stand.z - Math.sin(a) * o);
+      camera.updateProjectionMatrix();
+      return;
+    }
     const v = s.speed;
     const vel = v > 5 ? Math.atan2(s.vx, s.vz) : st.yaw;
     const want = st.yaw + wrapAngle(vel - st.yaw) * 0.35;
@@ -349,6 +400,12 @@ export async function createScene(canvas, first, { forceWebGL = false, light = f
     spirit.pose(dt, clamp(g.roll * 1.6, -1, 1), 0, clamp((g.up - 0.5) * 2, 0, 1), 1);
   }
   function frame(alpha, dt, ghost = null) {
+    if (stand) {
+      stand.t += dt;
+      stand.y += (race.world.height(stand.x, stand.z) * 0.6 - stand.y) * Math.min(1, dt * 3);
+      stand.podium.group.position.y = stand.y;
+      stand.sky?.update(dt);
+    }
     const { sun, dome, water, world, spray, storm } = stage;
     const t = lerp(race.prevTime, race.time, alpha);
     let mine;
@@ -358,6 +415,12 @@ export async function createScene(canvas, first, { forceWebGL = false, light = f
       for (const k in st) st[k] = lerp(p[k], s[k], alpha);
       if (Math.abs(s.pitch - p.pitch) > 2) st.pitch = s.pitch;
       if (Math.abs(s.roll - p.roll) > 2) st.roll = s.roll;
+      if (stand) {
+        poseOnStand(r, v, dt);
+        if (r.isPlayer) mine = { ...st, s };
+        if (stage.night) Object.assign(lights[r.isPlayer ? 0 : other++], st, { lit: false });
+        return;
+      }
       const fx = Math.sin(st.yaw), fz = Math.cos(st.yaw), dive = Math.sin(st.pitch);
       // El punto más cubierto de proa, centro y popa manda
       let gap = 9;
@@ -378,20 +441,20 @@ export async function createScene(canvas, first, { forceWebGL = false, light = f
     }
     updateGhost(ghost, mine, dt);
     updateCamera(mine, mine.s, dt);
-    const fwd = S.mode === 'menu' ? 0 : 14;
+    const fwd = S.mode === 'race' ? 14 : 0;
     sun.target.position.set(mine.x + Math.sin(cam.yaw) * fwd, 0, mine.z + Math.cos(cam.yaw) * fwd);
     sun.position.copy(sun.target.position).addScaledVector(stage.dir, 150);
     dome.position.copy(camera.position);
     water.update(t, camera.position.x, camera.position.z, race.wake);
     world.cull(camera.position);
-    world.update(t, race.phase === 'finished' || S.mode === 'menu' ? -1 : race.player.gate, race.world.height);
-    stage.night?.update(dt, t, { gate: race.phase === 'finished' || S.mode === 'menu' ? -1 : race.player.gate, buoyY: world.buoyY, skis: lights, water: water.night, showHead: S.mode !== 'menu' });
+    world.update(t, race.phase === 'finished' || S.mode !== 'race' ? -1 : race.player.gate, race.world.height);
+    stage.night?.update(dt, t, { gate: race.phase === 'finished' || S.mode !== 'race' ? -1 : race.player.gate, buoyY: world.buoyY, skis: lights, water: water.night, showHead: S.mode === 'race' });
     if (storm) {
       storm.update(dt, t, camera);
       stage.bounce.intensity = stage.mood.bounce[2] + stage.flash.value * 3;
       if (dt > 0) spindrift(dt, t);
     }
-    lens.update(camera, S.mode === 'menu' ? 0 : dt, race);
+    lens.update(camera, S.mode === 'race' ? dt : 0, race);
     if (S.quality > 0) renderMirror();
     pipeline.render();
   }
@@ -400,10 +463,11 @@ export async function createScene(canvas, first, { forceWebGL = false, light = f
   resize();
   addEventListener('resize', resize);
   return {
-    renderer, camera, state: S, setRace, setCourse,
+    renderer, camera, state: S, setRace, setCourse, setPodium,
     get spray() { return stage.spray; },
     get stage() { return stage; },
     set onThunder(f) { onThunder = f; },
+    set onBoom(f) { onBoom = f; },
      frame, onEvent, setQuality,
     backend: renderer.backend.isWebGPUBackend ? 'WebGPU' : 'WebGL2',
     setMode(m) {

@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Rooster Tail: carreras de motos de agua</title>
-<meta name="claude:search" content="Juego arcade de carreras de motos de agua en 3D, en español. Se compite a dos vueltas contra cinco rivales en dos circuitos (una cala mediterránea al atardecer y un cabo en plena tormenta), saltando olas y rodeando boyas. Se maneja con teclado, mando o controles táctiles en el móvil. Jet ski racing game, similar in spirit to Wave Race or Rapid Tide.">
+<meta name="claude:search" content="Juego arcade de carreras de motos de agua en 3D, en español. Se compite a dos vueltas contra cinco rivales en tres circuitos (una cala mediterránea al atardecer, un cabo en plena tormenta y un puerto de noche), sueltos o en campeonato, saltando olas y rodeando boyas. Se maneja con teclado, mando o controles táctiles en el móvil. Jet ski racing game, similar in spirit to Wave Race or Rapid Tide.">
 </head>
 <body>
 <canvas id="view"></canvas>
@@ -15,7 +15,7 @@
   <div id="courses" role="radiogroup" aria-label="Elige circuito"></div>
   <div id="skis" role="radiogroup" aria-label="Elige moto"></div>
   <dl id="stats"></dl>
-  <button id="start" class="go">Correr</button>
+  <div class="row"><button id="start" class="go">Correr</button><button id="cupOpen" class="go alt">Campeonato</button></div>
   <p id="best"></p>
   <p id="touchHelp">La moto acelera sola. Desliza el pulgar izquierdo para girar. Mantén Salto y suéltalo en la cresta; en el aire, mantenlo y desliza para una acrobacia. <span id="rotate">Mejor con el móvil en horizontal.</span></p>
   <ul class="keys">
@@ -59,10 +59,20 @@
 
 <section id="results" class="sheet" hidden>
   <h2 id="resTitle"></h2>
-  <ol id="table"></ol>
+  <ol id="table" class="table"></ol>
   <p id="record"></p>
   <button id="again" class="go">Otra carrera</button>
   <button id="back">Cambiar de moto o circuito</button>
+</section>
+
+<section id="cup" class="sheet" hidden>
+  <h2 id="cupTitle"></h2>
+  <ol id="rounds"></ol>
+  <p id="cupText"></p>
+  <ol id="standings" class="table"></ol>
+  <button id="cupGo" class="go"></button>
+  <button id="cupNew">Empezar de cero</button>
+  <button id="cupBack">Volver al menú</button>
 </section>
 
 <div id="loading"><h1>Rooster Tail</h1><p id="loadText">Preparando el mar…</p></div>

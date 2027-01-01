@@ -126,7 +126,8 @@ export class Hud {
     if (saved) this.say(delta === null ? 'Fantasma grabado' : 'Fantasma superado', 'good');
   }
 
-  results(race, record, best) {
+  /** `points`: los que da cada puesto, si la carrera es de campeonato. */
+  results(race, record, best, points = null) {
     const rows = race.results(), me = race.player.place;
     $('resTitle').textContent = me === 1 ? 'Has ganado' : `Has quedado ${me}.º`;
     $('table').replaceChildren(...rows.map((r, i) => {
@@ -135,9 +136,27 @@ export class Hud {
       const cells = [String(i + 1), r.name, fmt(r.time)].map((t) => Object.assign(document.createElement('span'), { textContent: t }));
       if (r.missed) cells[1].append(Object.assign(document.createElement('small'), { textContent: ` ${r.missed} ${r.missed === 1 ? 'boya fallada' : 'boyas falladas'}` }));
       if (r.estimated) cells[2].prepend('≈ ');
+      if (points) cells.push(Object.assign(document.createElement('b'), { textContent: `+${points[i]}` }));
       li.append(...cells);
       return li;
     }));
+    $('table').classList.toggle('scored', !!points);
     $('record').textContent = record ? 'Nuevo récord personal' : best ? `Tu récord: ${fmt(best)}` : '';
+  }
+
+  /** Hoja del campeonato: circuitos con el puesto logrado en cada uno y clasificación. */
+  cup(cup, courses, me) {
+    const rows = cup.standings(), mine = rows.find((r) => r.name === me), el = (tag, text, cls = '') => Object.assign(document.createElement(tag), { textContent: text, className: cls });
+    $('rounds').replaceChildren(...cup.courses.map((id, i) => {
+      const li = el('li', '', i === cup.races.length ? 'next' : mine?.places[i] ? 'done' : '');
+      li.append(el('span', courses[id].name), el('b', mine?.places[i] ? `${mine.places[i]}.º` : `Carrera ${i + 1}`));
+      return li;
+    }));
+    $('standings').replaceChildren(...rows.map((r, i) => {
+      const li = el('li', '', r.name === me ? 'me' : '');
+      li.append(el('span', String(i + 1)), el('span', r.name), el('small', `+${r.gain}`), el('b', String(r.points)));
+      return li;
+    }));
+    $('standings').hidden = !rows.length;
   }
 }
