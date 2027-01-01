@@ -169,6 +169,7 @@ def build(id, sub=2):
     # ---- casco
     zs = [z * L for z in (-1.62, -1.6, -1.4, -1.1, -0.7, -0.3, 0.1, 0.45, 0.75, 1.0, 1.2, 1.38, 1.52, 1.64, 1.72, 1.74)]
     hull = cage('hull', zs, S.hull, {1: 0.6, 3: 1, 4: 1, 5: 0.9, 6: 0.9, 7: 0.7}, shear=lambda z, k: 0)
+    hull.data.flip_normals()  # la jaula está abierta y el recálculo la deja mirando hacia dentro
     modify(hull, 'SUBSURF', levels=sub, render_levels=sub)
     hull.data.materials.append(gel)
     shade(hull, 30)

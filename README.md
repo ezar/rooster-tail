@@ -62,10 +62,13 @@ Las imágenes del menú y la portada son renders de Cycles:
 - `src/sim/courses.js`: circuitos: trazado, boyas, relieve y olas de cada uno.
 - `src/gfx/moods.js`: sol, cielo y colores de cada circuito; `src/gfx/storm.js`: lluvia, rayos y faro; `src/gfx/night.js`: farolas, balizas encendidas y luces de las motos.
 - `src/sim/ghost.js`: el fantasma: graba cada vuelta y repite la mejor (una para la salida, otra lanzada), guardada en el navegador.
+- `src/sim/cup.js`: el campeonato: orden de llegada de cada carrera, puntos y clasificación. El podio y los fuegos están en `src/gfx/podium.js`.
 - `src/sim/race.js`: vueltas, rivales (`RIVALS`), premios y penalizaciones.
 - `src/gfx/`: agua, cielo, terreno, modelos y salpicaduras. `src/dsp.js`: muestras de sonido generadas al cargar; `src/audio.js`: su mezcla en carrera.
 
 El menú enseña el número de versión: es el primero de `version` en `package.json` y se sube con cada cambio publicado.
+
+`public/miniatura.jpg` es la imagen que sale al compartir el enlace.
 
 Parámetros de URL: `?webgl` fuerza WebGL 2, `?q=0..2` fija la calidad, `?auto` corre solo,
 `?circuito=trueno` empieza en Cabo Trueno y `?circuito=luna`, en Puerto Luna.

@@ -26,6 +26,20 @@ for (const id of ['agil', 'equilibrada', 'rapida', 'piloto']) test(`modelo ${id}
     return Math.max(...tri);
   });
   assert.ok(tops[1] < tops[0] + 0.25, `triángulo vertical de ${tops[1].toFixed(2)} m en el nivel lejano`);
+  // El casco mira hacia fuera: del revés se ve hueco desde la proa
+  if (!h.bones) {
+    let q = 4 + n, v = 0;
+    const l = h.lods[0], at = q + l.verts * 20, mat = q + l.verts * 16, P = (i) => [0, 1, 2].map((k) => h.lo[k] + (b.readUInt16LE(q + i * 8 + k * 2) / 65535) * h.ext[k]);
+    for (let t = 0; t < l.tris; t++) {
+      const ids = [0, 1, 2].map((k) => b.readUInt16LE(at + (t * 3 + k) * 2));
+      if (h.mats[b[mat + ids[0] * 4]] !== 'gelcoat') continue;
+      const [A, B, C] = ids.map(P);
+      if (Math.max(A[1], B[1], C[1]) > 0) continue; // obra viva
+      const u = B.map((x, k) => x - A[k]), w = C.map((x, k) => x - A[k]);
+      v += u[2] * w[0] - u[0] * w[2]; // componente vertical de la cara
+    }
+    assert.ok(v < -1, `el fondo del casco mira hacia ${v > 0 ? 'arriba' : 'ningún lado'}`);
+  }
   if (h.bones) {
     assert.equal(h.bones.length, 15);
     for (const k of ['sh', 'el', 'wrist', 'hand', 'hp', 'kn', 'ank']) assert.ok(Math.abs(h.rest[k + 'L'][0] + h.rest[k + 'R'][0]) < 1e-3, `simetría ${k}`);

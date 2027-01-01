@@ -159,7 +159,8 @@ export class SkiVisual {
       const arm = v3(sx * 0.9, -0.6, -0.3), leg = v3(sx * 0.5, 0.35, 1);
       frame(M('ua' + s), J['sh' + s], v3().subVectors(el, J['sh' + s]), arm);
       frame(M('fa' + s), el, v3().subVectors(J['wrist' + s], el), arm);
-      frame(M('hand' + s), J['hand' + s], UP, v3(0, 0, 1).applyAxisAngle(UP, this.barYaw || 0));
+      if (this['up' + s]) frame(M('hand' + s), J['hand' + s], v3(0, 0, -1), UP);
+      else frame(M('hand' + s), J['hand' + s], UP, v3(0, 0, 1).applyAxisAngle(UP, this.barYaw || 0));
       frame(M('th' + s), J['hp' + s], v3().subVectors(kn, J['hp' + s]), leg);
       frame(M('sh' + s), kn, v3().subVectors(J['ank' + s], kn), leg);
       frame(M('foot' + s), J['ank' + s], UP, FWD);
@@ -188,7 +189,8 @@ export class SkiVisual {
     this.soaked.value = clamp(this.soaked.value + dt * (ski.speed > 7 && ski.wet > 0.2 ? 0.3 : -0.03), 0.3, 1);
   }
 
-  pose(dt, steer, lean, air, speed) {
+  /** `cheer`: 1 levanta el brazo derecho; 2, los dos. */
+  pose(dt, steer, lean, air, speed, cheer = 0) {
     const k = Math.min(1, dt * 9) || 1, J = this.now;
     this.side += (steer - this.side) * k;
     this.lean += (lean - this.lean) * k;
@@ -210,6 +212,13 @@ export class SkiVisual {
       hand.y = this.gripY;
       hand.z += PIVOT_Z;
       wr.set(-q * 0.004, 0.035, -0.075).applyAxisAngle(UP, this.barYaw).add(hand);
+      const up = cheer > (s === 'L' ? 1 : 0);
+      this['up' + s] = up;
+      if (up) {
+        const w = Math.sin(this.t * 5 + q) * 0.05;
+        wr.copy(sh).add(X.set(q * 0.2 + w, 0.47 + Math.abs(w) * 0.5, 0.06));
+        hand.copy(wr).add(X.set(q * 0.02, 0.075, 0));
+      }
       // Si el brazo no llega, el hombro se adelanta: el puño nunca se suelta del manillar
       const reach = sh.distanceTo(wr);
       if (reach > 0.535) sh.lerp(wr, 1 - 0.535 / reach);

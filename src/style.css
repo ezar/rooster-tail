@@ -64,10 +64,28 @@ kbd { font: 600 14px/1 'Barlow Condensed', sans-serif; display: inline-block; pa
 
 .sheet { position: fixed; inset: 0 auto 0 0; width: min(520px, 100%); padding: 40px clamp(20px, 5vw, 60px); display: flex; flex-direction: column; justify-content: safe center; align-items: flex-start; gap: 12px; background: rgb(38 19 42 / .84); overflow: auto; }
 .sheet > button:not(.go) { min-height: 44px; font-size: 22px; text-decoration: underline; text-underline-offset: 4px; }
-#table { list-style: none; margin: 0; padding: 0; width: 100%; font-variant-numeric: tabular-nums; font-size: 24px; }
-#table li { display: grid; grid-template-columns: 1.4em 1fr auto; gap: 10px; padding: 6px 12px; }
-#table li.me { background: var(--cream); color: var(--ink); font-weight: 700; }
-#table small { font-size: 16px; opacity: .8; }
+.table { list-style: none; margin: 0; padding: 0; width: 100%; font-variant-numeric: tabular-nums; font-size: 24px; }
+.table li { display: grid; grid-template-columns: 1.4em 1fr auto; gap: 10px; padding: 6px 12px; }
+.table li.me { background: var(--cream); color: var(--ink); font-weight: 700; }
+.table small { font-size: 16px; opacity: .8; }
+.table.scored li { grid-template-columns: 1.4em 1fr auto 2em; }
+.table b { text-align: right; font-weight: 700; }
+#standings li { grid-template-columns: 1.4em 1fr auto 2em; align-items: baseline; }
+.row { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 6px; }
+.row .go { margin: 0; }
+#cup .row { column-gap: 18px; align-items: center; }
+#cup .row button:not(.go) { min-height: 44px; font-size: 21px; text-decoration: underline; text-underline-offset: 4px; }
+.go.alt { background: rgb(255 244 228 / .92); color: var(--ink); padding-right: 36px; }
+.go.alt:hover, .go.alt:focus-visible { background: #fff; padding-right: 44px; }
+#rounds { list-style: none; margin: 0; padding: 0; display: flex; gap: 6px; width: 100%; }
+#rounds li { flex: 1; padding: 7px 8px 8px 14px; background: rgb(255 244 228 / .13); clip-path: polygon(9px 0, 100% 0, calc(100% - 9px) 100%, 0 100%); line-height: 1.15; }
+#rounds b { display: block; font: italic 700 24px/1.1 'Barlow Condensed', sans-serif; }
+#rounds .next { background: var(--coral); color: #fff; }
+#rounds .done b { color: var(--sun); }
+#cupText { margin: 0; }
+#cupText:empty { display: none; }
+#cup.podium { background: linear-gradient(90deg, rgb(20 14 30 / .86) 70%, transparent); }
+#cup.podium #rounds { display: none; }
 #record { margin: 0; font-size: 21px; }
 #loading { position: fixed; inset: 0; display: flex; flex-direction: column; justify-content: flex-end; align-items: flex-start; gap: 12px; background: linear-gradient(transparent 45%, rgb(20 14 30 / .78)), url('../assets/portada.webp') 62% 50% / cover #2b2440; padding: clamp(20px, 6vh, 64px) clamp(20px, 5vw, 76px); transition: opacity .6s; }
 #loading p { margin: 0; font-size: 22px; max-width: 30em; }
@@ -124,7 +142,7 @@ html, body { overscroll-behavior: none; -webkit-touch-callout: none; -webkit-use
   #menu h1 { font-size: 58px; } .lead { display: none; } #skis { margin-top: 0; } #stats { gap: 3px 10px; }
   .touch #touchHelp { max-width: 27em; font-size: 16px; line-height: 1.3; } #start { margin-top: 0; }
 
-  .sheet { padding-block: 14px; gap: 6px; } .sheet h2 { font-size: 36px; margin-bottom: 4px; } #table { font-size: 18px; } #table li { padding: 2px 10px; } .go { font-size: 25px; padding-block: 11px 13px; }
+  .sheet { padding-block: 14px; gap: 6px; } .sheet h2 { font-size: 36px; margin-bottom: 4px; } .table { font-size: 18px; } .table li { padding: 2px 10px; } .go { font-size: 25px; padding-block: 11px 13px; }
 }
 @media (prefers-reduced-motion: reduce) { #feed div, #big.pulse { animation-timing-function: steps(1); } .go { transition: none; } }
 
@@ -134,3 +152,8 @@ html, body { overscroll-behavior: none; -webkit-touch-callout: none; -webkit-use
 @media (max-width: 480px) { #courses { flex-wrap: nowrap; gap: 4px; } #courses b { font-size: 21px; } #courses button { padding: 6px 12px 7px; font-size: 15px; line-height: 1.2; } }
 @media (max-height: 460px) { #skis span { display: none; } #skis button, #courses button { padding: 4px 16px 6px 13px; } #skis { margin-top: 0; } }
 @media (max-height: 640px) { #menu { gap: 7px; padding-block: 12px; } #start { margin-top: 0; } .keys { gap: 3px; margin-top: 0; font-size: 16px; } }
+
+/* --- Campeonato --- */
+@media (max-height: 460px) { #rounds li { padding: 4px 8px 5px 13px; font-size: 15px; } #rounds b { font-size: 19px; } .row { margin-top: 0; } #cup .row button:not(.go) { font-size: 18px; } }
+@media (orientation: landscape) and (max-width: 1000px) { #cup.podium { width: 44%; padding-inline: 22px; } #cup.podium h2 { font-size: 31px; } }
+@media (orientation: portrait) { #cup.podium { inset: auto 0 0 0; width: 100%; max-height: 58%; padding-block: 30px 18px; gap: 6px; background: linear-gradient(transparent, rgb(20 14 30 / .86) 12%); } #cup.podium h2 { font-size: 36px; margin: 0; } #cup.podium .table { font-size: 20px; } #cup.podium .table li { padding-block: 4px; } }

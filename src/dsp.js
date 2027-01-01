@@ -132,6 +132,23 @@ export function rainLoop() {
   add(y, filter(gusty(n, 33, 2, 0.5), 'bp', 900, 0.5, true), 0.3);
   return level(y, 0.14);
 }
+/** Cohete lejano: golpe grave, eco y chisporroteo. */
+export function rocket(seed) {
+  const r = rng(seed), n = Math.floor(RATE * 2.2), x = white(n, r), y = new Float32Array(n), low = filter(x, 'bp', 150, 0.7), mid = filter(x, 'bp', 520, 0.6), high = filter(x, 'bp', 3600, 0.8);
+  let crackle = 0;
+  for (let i = 0, ph = 0; i < n; i++) {
+    const t = i / RATE, on = Math.min(1, t * 400);
+    ph += (TAU * (48 + 70 * Math.exp(-t * 22))) / RATE;
+    if (t > 0.35 && r() < 0.0035) crackle = 0.4 + r() * 0.6; // chisporroteo al caer
+    crackle *= 0.993;
+    y[i] = on * (Math.sin(ph) * Math.exp(-t * 7) * 0.8 + (low[i] * 2.4 + mid[i] * 1.5) * Math.exp(-t * 4.5) + high[i] * crackle * 0.8 * Math.exp(-t * 1.5)) * Math.min(1, (n - i) / 2000);
+  }
+  let m = 0;
+  for (const v of y) m = Math.max(m, Math.abs(v));
+  for (let i = 0; i < n; i++) y[i] *= 0.9 / m;
+  return y;
+}
+
 /** Trueno: chasquido, desgarro y un rodar largo con altibajos. */
 export function thunder(seed) {
   const r = rng(seed), n = RATE * 5, x = white(n, r), env = new Float32Array(n), claps = Array.from({ length: 9 }, () => [r() ** 1.6 * 2.6, 0.25 + r() * 0.75, 1.6 + r() * 4]);

@@ -22,6 +22,26 @@ export class Records {
     this.data.ghost = on;
     this.#write();
   }
+  /** Campeonato a medias, tal como se guardó; null si no hay. */
+  get cup() {
+    return this.data.cup ?? null;
+  }
+  set cup(c) {
+    this.data.cup = c ?? undefined;
+    this.#write();
+  }
+  get cupBest() {
+    const b = this.data.cupBest;
+    return b && b.place >= 1 && b.points >= 0 ? b : null;
+  }
+  /** Devuelve true si mejora tu mejor campeonato: antes el puesto y luego los puntos. */
+  submitCup(place, points) {
+    const b = this.cupBest;
+    if (b && (b.place < place || (b.place === place && b.points >= points))) return false;
+    this.data.cupBest = { place, points };
+    this.#write();
+    return true;
+  }
   #write() {
     try {
       this.get().setItem(KEY, JSON.stringify(this.data));
