@@ -8,7 +8,7 @@ import { rng } from '../sim/util.js';
  * (eso es link.js), así que se prueba sin red y se podría cambiar por un servidor.
  * Quien la crea hace de centro: lleva el reloj, reparte los estados y mueve a los rivales automáticos.
  */
-export const PROTOCOL = 1, SEATS = 6, AWAY = 6, FORGET = 90;
+export const PROTOCOL = 1, SEATS = 6, AWAY = 10, FORGET = 90;
 const SEND = 1 / 15, LEAD = 4.2; // segundos entre estados y margen entre dar la salida y el verde
 const isPid = (v) => typeof v === 'string' && /^[a-z0-9]{8,24}$/.test(v);
 
@@ -208,7 +208,14 @@ export class Room {
 
   /** Una vez por fotograma. */
   tick() {
-    const t = this.now();
+    const t = this.now(), stop = t - (this.tickAt ?? t);
+    this.tickAt = t;
+    if (stop > 1) {
+      // Era este equipo el que estaba parado (cargando o en segundo plano): ese rato no cuenta como silencio de los demás
+      for (const p of this.players) p.seen += stop;
+      if (this.heardAt) this.heardAt = Math.min(t, this.heardAt + stop);
+      this.pings = [];
+    }
     if (this.host) {
       this.#tidy(false);
       if (this.dirty) this.#lobby();

@@ -17,21 +17,26 @@ function wrap(c) {
     close: () => c.close(),
   };
   c.on('data', (m) => conn.onmessage?.(m));
-  const end = () => (conn.onclose?.(), (conn.onclose = null));
-  c.on('close', end);
-  c.on('error', end);
-  c.on('iceStateChanged', (s) => (s === 'failed' || s === 'closed') && end());
+  const end = (why) => {
+    const f = conn.onclose;
+    conn.onclose = null;
+    f?.(why);
+  };
+  c.on('close', () => end('cerrada'));
+  c.on('error', (e) => end(e?.type || 'error'));
+  c.on('iceStateChanged', (s) => (s === 'failed' || s === 'closed') && end('red'));
   return conn;
 }
 
 /** Abre la sala `code`. `status`: 'lista' | 'sin red'. */
 export function hostLink(code, { conn, status }) {
-  let peer, timer, over = false;
+  let peer, timer, over = false, opened = false;
   const open = () => {
+    opened = false;
     if (over) return;
     peer = new Peer(PREFIX + code, options());
     const again = (ms) => (clearTimeout(timer), (timer = setTimeout(() => (peer.destroy(), open()), ms)));
-    peer.on('open', () => status('lista'));
+    peer.on('open', () => ((opened = true), status('lista')));
     peer.on('connection', (c) => c.on('open', () => conn(wrap(c))));
     peer.on('disconnected', () => {
       if (over || peer.destroyed) return;
@@ -42,7 +47,8 @@ export function hostLink(code, { conn, status }) {
     });
     peer.on('error', (e) => {
       if (over) return;
-      if (e.type === 'unavailable-id') again(3000);
+      // Si ya estuvo abierta, hay gente conectada: se reintenta sin destruir nada (lo hace «disconnected»)
+      if (e.type === 'unavailable-id' && !opened) again(3000);
       else if (peer.destroyed) status('sin red'), again(3000);
     });
   };
@@ -76,10 +82,10 @@ export function joinLink(code, { conn, status }) {
       tries = 0;
       live = wrap(c);
       const mine = live;
-      live.onclose = () => {
+      live.onclose = (why) => {
         if (over || live !== mine) return;
         live = null;
-        status('buscando');
+        status('buscando', why);
         later(600, peer.destroyed || peer.disconnected ? open : call);
       };
       status('dentro');
@@ -90,7 +96,13 @@ export function joinLink(code, { conn, status }) {
   open();
   return {
     /** Corta y vuelve a intentarlo: la conexión parece muerta aunque nadie lo haya dicho. */
-    retry: () => live && (live.close(), live?.onclose?.()),
+    retry() {
+      const old = live, f = old?.onclose;
+      if (!old) return;
+      old.onclose = null;
+      f?.('silencio');
+      old.close();
+    },
     close: () => ((over = true), clearTimeout(timer), setTimeout(() => peer.destroy(), 300)),
   };
 }
