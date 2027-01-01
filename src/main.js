@@ -22,6 +22,7 @@ import { Track } from './sim/track.js';
 import { fmt, GhostStore, Records } from './storage.js';
 import { createRooms } from './net/rooms.js';
 import { isCode } from './net/link.js';
+import { bindInstall } from './install.js';
 import { bindTouch } from './touch.js';
 
 const $ = (id) => document.getElementById(id);
@@ -78,7 +79,7 @@ async function boot() {
   gfx.onThunder = (k) => mode === 'race' && !paused && audio.thunder(k);
 
   let first = true, switching = false, race, mode = 'menu', model = 'equilibrada', paused = false, resultsAt = 0, screen = 'menu', cup = null, duel = null, lastRun = null, net = null, redrawAt = 0;
-  const show = (id) => (screen = id, ['menu', 'hud', 'pause', 'results', 'cup', 'share', 'duel', 'room']).forEach((s) => ($(s).hidden = s !== id && !(s === 'hud' && id === 'pause')), ($('pad').hidden = id !== 'hud' || !input.touch.active));
+  const show = (id) => (screen = id, ['menu', 'hud', 'pause', 'results', 'cup', 'share', 'duel', 'room', 'installHelp']).forEach((s) => ($(s).hidden = s !== id && !(s === 'hud' && id === 'pause')), ($('pad').hidden = id !== 'hud' || !input.touch.active));
 
   // Cala Brava conserva las claves de siempre para no perder récords guardados
   const kind = (k) => (track.course.id === 'cala' ? k : `${track.course.id}.${k}`);
@@ -179,6 +180,7 @@ async function boot() {
   }
 
   // --- salas: varias personas en la misma carrera
+  bindInstall(show, () => menu());
   const rooms = createRooms({
     show, menu, records, share,
     screen: () => screen, course: () => track.course.id, model: () => model, busy: () => switching, shared: () => race.shared,
@@ -348,7 +350,7 @@ async function boot() {
     if (e.code === 'KeyM' && !e.repeat) return void (hud.say(audio.toggle() ? 'Sonido apagado' : 'Sonido encendido'));
     if (screen === 'share') return void (e.code === 'Escape' && $('shareBack').click());
     if (screen === 'room') return;
-    if (screen === 'cup' || screen === 'duel') return void (e.code === 'Escape' && !switching && menu());
+    if (screen === 'cup' || screen === 'duel' || screen === 'installHelp') return void (e.code === 'Escape' && !switching && menu());
     if (mode === 'menu') {
       const d = { ArrowRight: 1, ArrowLeft: -1, KeyD: 1, KeyA: -1 }[e.code];
       if (switching) return;
@@ -402,6 +404,8 @@ async function boot() {
       if (hit[1]) return menu();
     } else if (screen === 'share') {
       if (hit[1]) return $('shareBack').click();
+    } else if (screen === 'installHelp') {
+      if (hit[0] || hit[1]) return menu();
     } else if (screen === 'room') {
       if (hit[0] && !$('roomGo').hidden) $('roomGo').click();
       if (hit[1]) return rooms.leave();
