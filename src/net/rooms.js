@@ -163,7 +163,8 @@ export function createRooms(app) {
   $('friends').onclick = () => app.busy() || create();
   $('roomGo').onclick = () => (!room ? enter() : room.start());
   $('roomBack').onclick = leave;
-  $('nick').onchange = () => {
+  // Con cada letra: al tocar un botón, el iPhone no quita el foco del campo y «change» no llega a tiempo
+  $('nick').oninput = $('nick').onchange = () => {
     app.records.name = cleanName($('nick').value);
     room?.update({ name: app.records.name });
   };
