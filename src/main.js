@@ -22,7 +22,7 @@ import { Track } from './sim/track.js';
 import { fmt, GhostStore, Records } from './storage.js';
 import { createRooms } from './net/rooms.js';
 import { isCode } from './net/link.js';
-import { bindInstall } from './install.js';
+import { bindInstall, isApple } from './install.js';
 import { bindTouch } from './touch.js';
 
 const $ = (id) => document.getElementById(id);
@@ -53,7 +53,9 @@ async function boot() {
   audio.setStorm(track.course.id === 'trueno');
   let gfx;
   try {
-    gfx = await createScene($('view'), track, { light: matchMedia('(pointer: coarse)').matches, forceWebGL: params.has('webgl') || session((s) => s.getItem(SAFE)) === '1' });
+    // Safari en iPhone y iPad pierde fotogramas del lienzo con WebGPU (fallo 301627 de WebKit) y la imagen parpadea: allí, WebGL
+    const safer = params.has('webgl') || (isApple() && !params.has('webgpu')) || session((s) => s.getItem(SAFE)) === '1';
+    gfx = await createScene($('view'), track, { light: matchMedia('(pointer: coarse)').matches, forceWebGL: safer });
     if (gfx.backend === 'WebGPU') {
       gfx.renderer.onDeviceLost = () => {
         if (session((s) => (s.setItem(SAFE, '1'), true))) location.reload();

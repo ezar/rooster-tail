@@ -1,6 +1,6 @@
 const $ = (id) => document.getElementById(id);
 const installed = () => navigator.standalone === true || ['fullscreen', 'standalone'].some((m) => matchMedia(`(display-mode: ${m})`).matches && !document.fullscreenElement);
-const isApple = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+export const isApple = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 
 /** Instalación como aplicación, uso sin conexión y aviso de versión nueva. `show` cambia de pantalla. */
 export function bindInstall(show, back) {
