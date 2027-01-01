@@ -38,7 +38,7 @@ export function createRooms(app) {
       if (!(await load(info.course))) return;
       if (room) app.startRace(info);
     },
-    refused: (why) => end({ llena: 'La sala está llena: caben seis personas.', version: 'No tenéis la misma versión del juego. Recargad la página en los dos equipos y volved a intentarlo.' }[why] || 'No se ha podido entrar en la sala.'),
+    refused: (why) => end({ llena: 'La sala está llena: caben seis personas.', version: 'No tenéis la misma versión del juego. Recargad la página en los dos equipos y, si el menú avisa de una versión nueva, actualizad.' }[why] || 'No se ha podido entrar en la sala.'),
     closed: () => end('Quien creó la sala la ha cerrado.'),
   };
   /** La sala ya no existe. Si se está corriendo, la carrera termina con pilotos automáticos. */
@@ -163,7 +163,8 @@ export function createRooms(app) {
   $('friends').onclick = () => app.busy() || create();
   $('roomGo').onclick = () => (!room ? enter() : room.start());
   $('roomBack').onclick = leave;
-  $('nick').onchange = () => {
+  // Con cada letra: al tocar un botón, el iPhone no quita el foco del campo y «change» no llega a tiempo
+  $('nick').oninput = $('nick').onchange = () => {
     app.records.name = cleanName($('nick').value);
     room?.update({ name: app.records.name });
   };

@@ -2,10 +2,17 @@
 <html lang="es">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Rooster Tail: carreras de motos de agua</title>
 <meta name="description" content="Carreras de motos de agua en 3D, en el navegador: tres circuitos, campeonato y un fantasma de tu mejor vuelta. Gratis y sin instalar nada.">
 <meta name="theme-color" content="#2b2440">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Rooster Tail">
+<link rel="manifest" href="./manifest.webmanifest">
+<link rel="icon" type="image/png" href="./icono-192.png">
+<link rel="apple-touch-icon" href="./icono-180.png">
 <link rel="canonical" href="https://ezar.github.io/rooster-tail/">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Rooster Tail">
@@ -30,7 +37,8 @@
   <div id="skis" role="radiogroup" aria-label="Elige moto"></div>
   <dl id="stats"></dl>
   <div class="row"><button id="start" class="go">Correr</button><button id="cupOpen" class="go alt">Campeonato</button><button id="friends" class="go alt">Con amigos</button></div>
-  <div class="mine"><p id="best"></p><button id="dareBest" class="link" hidden>Retar a un amigo</button></div>
+  <div class="mine"><p id="best"></p><button id="dareBest" class="link" hidden>Retar a un amigo</button><button id="install" class="link" hidden>Instalar</button></div>
+  <button id="update" hidden>Hay una versión nueva: actualizar</button>
   <p id="touchHelp">La moto acelera sola. Desliza el pulgar izquierdo para girar. Mantén Salto y suéltalo en la cresta; en el aire, mantenlo y desliza para una acrobacia. <span id="rotate">Mejor con el móvil en horizontal.</span></p>
   <ul class="keys">
     <li><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> o flechas: gas, giro y freno</li>
@@ -107,6 +115,17 @@
   <div class="row"><button id="roomGo" class="go"></button><button id="invite" class="go alt">Invitar</button><button id="roomBack"></button></div>
   <p id="roomNote" role="status"></p>
   <textarea id="roomLink" class="field" readonly rows="2" aria-label="Enlace de la sala" hidden></textarea>
+</section>
+
+<section id="installHelp" class="sheet" hidden>
+  <h2>Instalar en el iPhone o iPad</h2>
+  <ol>
+    <li>Abre esta página en Safari y toca <b>Compartir</b>.</li>
+    <li>Elige <b>Añadir a pantalla de inicio</b>.</li>
+    <li>Abre Rooster Tail desde su icono: va a pantalla completa y sin conexión.</li>
+  </ol>
+  <p>La aplicación guarda sus propios récords: los de Safari se quedan en Safari.</p>
+  <button id="installBack">Volver al menú</button>
 </section>
 
 <section id="duel" class="sheet" hidden>
