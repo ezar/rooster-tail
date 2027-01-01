@@ -22,6 +22,14 @@ export class Records {
     this.data.ghost = on;
     this.#write();
   }
+  /** Nombre con el que firmas los retos. */
+  get name() {
+    return typeof this.data.name === 'string' ? this.data.name : '';
+  }
+  set name(n) {
+    this.data.name = n;
+    this.#write();
+  }
   /** Campeonato a medias, tal como se guardó; null si no hay. */
   get cup() {
     return this.data.cup ?? null;
@@ -63,6 +71,21 @@ export class GhostStore {
     this.unpack = unpack;
     this.get = get;
     this.kept = {};
+  }
+  /** Tu mejor carrera de cada circuito, ya en forma de reto. */
+  loadDuel(id) {
+    if (this.kept[`reto.${id}`]) return this.kept[`reto.${id}`];
+    try {
+      return this.get().getItem(`${KEY}.reto.${id}`);
+    } catch {
+      return null;
+    }
+  }
+  saveDuel(id, code) {
+    this.kept[`reto.${id}`] = code;
+    try {
+      this.get().setItem(`${KEY}.reto.${id}`, code);
+    } catch {}
   }
   load(id) {
     if (this.kept[id]) return this.kept[id];
